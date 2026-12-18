@@ -1,6 +1,8 @@
+import "./userdata"; // must stay first
 import { app, BrowserWindow, ipcMain, Menu, nativeImage, Tray } from "electron";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { canRebuild, restartApp } from "./restart";
 import type { AppState, Settings, SkillInfo } from "../shared/types";
 import { PobBridge } from "./bridge";
 import { CharacterSource } from "./character";
@@ -167,6 +169,7 @@ function updateTray(): void {
       { label: "Settings…", click: openSettings },
       { label: "Reload character from PoB2", click: () => void character.reload(settings.get().pobCachePath) },
       { type: "separator" },
+      { label: canRebuild() ? "Rebuild && restart" : "Restart", click: () => void restartFromTray() },
       { label: "Quit", click: () => app.quit() },
     ]),
   );
@@ -179,6 +182,15 @@ ipcMain.handle("settings:get", () => settings.get());
 ipcMain.handle("settings:update", (_e, patch: Partial<Settings>) => settings.update(patch));
 ipcMain.handle("state:get", () => appState());
 ipcMain.handle("character:reload", () => character.reload(settings.get().pobCachePath));
+ipcMain.handle("app:info", () => ({ version: app.getVersion(), packaged: app.isPackaged, canRebuild: canRebuild() }));
+ipcMain.handle("app:restart", () => restartApp());
+
+async function restartFromTray(): Promise<void> {
+  const r = await restartApp();
+  if (!r.ok) {
+    popup.show({ kind: "message", tone: "error", title: "Restart cancelled: build failed", text: r.error ?? "" });
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Startup
@@ -237,6 +249,7 @@ app.whenReady().then(async () => {
     }
   }
   if (process.argv.includes("--settings")) openSettings();
+  if (process.argv.includes("--test-restart")) setTimeout(() => void restartApp(), 4000);
 });
 
 app.on("will-quit", () => {

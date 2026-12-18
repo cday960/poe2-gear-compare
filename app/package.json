@@ -7,7 +7,9 @@
     "build": "node build.mjs",
     "start": "node build.mjs && electron .",
     "typecheck": "tsc --noEmit",
-    "sync-pob": "node ../tools/sync-pob.mjs"
+    "sync-pob": "node ../tools/sync-pob.mjs",
+    "dist": "node build.mjs && electron-builder --win dir",
+    "dist:installer": "node build.mjs && electron-builder --win nsis"
   },
   "license": "MIT",
   "type": "commonjs",
@@ -18,8 +20,64 @@
   "devDependencies": {
     "@types/node": "^26.6.12",
     "electron": "^45.8.1",
+    "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
     "typescript": "^7.1.2"
   },
-  "private": true
+  "private": true,
+  "build": {
+    "appId": "local.poe2-gear-compare",
+    "productName": "PoE2 Gear Compare",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "**/*.node"
+    ],
+    "npmRebuild": false,
+    "extraResources": [
+      {
+        "from": "../pob-bridge/bridge.lua",
+        "to": "pob-bridge/bridge.lua"
+      },
+      {
+        "from": "../vendor/runtime",
+        "to": "vendor/runtime",
+        "filter": [
+          "luajit.exe",
+          "*.dll"
+        ]
+      },
+      {
+        "from": "../vendor/pob2",
+        "to": "vendor/pob2",
+        "filter": [
+          "**/*",
+          "!**/*.zst",
+          "!**/*.png",
+          "!**/*.jpg",
+          "!**/*.webp"
+        ]
+      }
+    ],
+    "win": {
+      "target": "dir",
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "shortcutName": "PoE2 Gear Compare"
+    },
+    "electronLanguages": [
+      "en-US"
+    ]
+  },
+  "author": "Cameron Day"
 }

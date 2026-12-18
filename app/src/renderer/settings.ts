@@ -200,6 +200,7 @@ async function init(): Promise<void> {
   cache.addEventListener("change", async () => (settings = await window.api.updateSettings({ pobCachePath: cache.value.trim() })));
 
   $("reload").addEventListener("click", () => window.api.reloadCharacter());
+  void initRestart();
 
   const penSel = $<HTMLSelectElement>("pen-select");
   for (const [v, label] of PENALTIES) penSel.append(new Option(label, String(v)));
@@ -261,3 +262,26 @@ async function init(): Promise<void> {
 }
 
 void init();
+
+async function initRestart(): Promise<void> {
+  const info = await window.api.appInfo();
+  const btn = $("restart") as HTMLButtonElement;
+  const err = $("restart-err");
+  btn.textContent = info.canRebuild ? "Rebuild & restart" : "Restart";
+  $("restart-hint").textContent = info.canRebuild
+    ? `v${info.version} (dev) · recompiles your code changes, then restarts`
+    : `v${info.version}`;
+  btn.addEventListener("click", async () => {
+    btn.disabled = true;
+    err.hidden = true;
+    btn.textContent = info.canRebuild ? "Rebuilding…" : "Restarting…";
+    const r = await window.api.restart();
+    if (!r.ok) {
+      // Build failed: the running copy keeps going.
+      err.textContent = r.error ?? "Restart failed";
+      err.hidden = false;
+      btn.disabled = false;
+      btn.textContent = info.canRebuild ? "Rebuild & restart" : "Restart";
+    }
+  });
+}
