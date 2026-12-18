@@ -1,0 +1,14 @@
+# Store and check out text files with LF line endings, on every platform.
+* text=auto eol=lf
+
+# Windows-only scripts keep CRLF.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# Binaries
+*.png binary
+*.jpg binary
+*.ico binary
+*.dll binary
+*.exe binary
