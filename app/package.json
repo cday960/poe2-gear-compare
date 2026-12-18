@@ -1,6 +1,6 @@
 {
   "name": "poe2-gear-compare",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "PoE2 overlay: compare hovered gear against your equipped items using Path of Building 2",
   "main": "dist/main/index.js",
   "scripts": {

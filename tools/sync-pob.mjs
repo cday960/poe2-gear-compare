@@ -29,7 +29,10 @@ const pobInstall = opt("--pob") ?? join(process.env.APPDATA ?? "", "Path of Buil
 // What we take from the PoB2 install. Everything else there (exe, graphics DLLs) is not needed headless.
 const POB_DIRS = ["Classes", "Modules", "Data", "TreeData", "lua", "Assets"];
 const POB_FILES = ["Launch.lua", "GameVersions.lua", "UpdateCheck.lua", "manifest.xml", "LICENSE.md"];
-const RUNTIME_DLLS = ["lua51.dll", "lua-utf8.dll"];
+// lua51/lua-utf8 link against the Visual C++ runtime. PoB ships it next to its exe (app-local)
+// rather than relying on the system having it, so we do the same: the release must start on a
+// PC without the VC++ redistributable installed.
+const RUNTIME_DLLS = ["lua51.dll", "lua-utf8.dll", "vcruntime140.dll", "vcruntime140_1.dll"];
 // Headless stubs are not shipped in the installer; fetched from GitHub for the matching version.
 const HEADLESS_FILES = ["HeadlessWrapper.lua", "_SimpleGraphic.def.lua"];
 
