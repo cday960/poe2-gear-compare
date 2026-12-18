@@ -6,11 +6,14 @@ import { canRebuild, restartApp } from "./restart";
 import type { AppState, Settings, SkillInfo } from "../shared/types";
 import { PobBridge } from "./bridge";
 import { CharacterSource } from "./character";
-import { grabHoveredItem, hotkeyLabel, InputHooks } from "./item-grab";
+import { grabHoveredItem, hotkeyLabel, InputHooks, type HotkeyName } from "./item-grab";
+import { ago, AWAIT_IMPORT_MS, describe, openPoB2, STALE_MS } from "./pob-sync";
 import { Popup } from "./popup";
 import { settings } from "./settings";
 import { log, logPath } from "./log";
 import { foregroundWindowTitle, isGameFocused } from "./win32";
+
+const POB_FOCUSED = /Path of Building \(PoE2\)\s*$/;
 
 if (!app.requestSingleInstanceLock()) app.quit();
 
@@ -34,6 +37,7 @@ function appState(): AppState {
     bridgeError: bridge.lastError,
     character: character.current?.character,
     characterLoadedAt: character.current?.loadedAt,
+    characterImportedAt: character.current?.importedAt,
     characterError: character.lastError,
     skills: character.current?.skills ?? [],
     defence: character.current?.defence,
@@ -106,6 +110,82 @@ async function onHotkey(): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
+// Sync flow (Ctrl+Shift+G)
+// ---------------------------------------------------------------------------
+/** Until when a second sync press opens PoB2 (set while a "stale" popup is up). */
+let openPobOfferUntil = 0;
+/** Until when a fresh import from PoB2 is announced in the popup. */
+let announceImportUntil = 0;
+
+function syncKeyLabel(): string {
+  return hotkeyLabel(settings.get().syncHotkey);
+}
+
+async function onSync(fromTray = false): Promise<void> {
+  const s = settings.get();
+  const fg = foregroundWindowTitle();
+  if (!fromTray && s.requireGameFocus && !isGameFocused() && !POB_FOCUSED.test(fg)) {
+    log("sync: ignored, foreground window is", fg);
+    return;
+  }
+
+  // Second press while the "stale" popup is up: bring PoB2 forward so the user can Import.
+  if (!fromTray && popup.visible && Date.now() < openPobOfferUntil) {
+    openPobOfferUntil = 0;
+    announceImportUntil = Date.now() + AWAIT_IMPORT_MS;
+    const how = openPoB2(s.pobCachePath);
+    popup.show(
+      how === "not-found"
+        ? { kind: "message", tone: "error", title: "Path of Building 2 not found", text: "Start it yourself and import your character; the overlay picks it up automatically." }
+        : {
+            kind: "message",
+            tone: "info",
+            title: how === "launched" ? "Starting Path of Building 2…" : "Path of Building 2 is in front",
+            text: "Import/Export Build → your character → Import.\nThe overlay updates by itself when the import lands.",
+          },
+    );
+    return;
+  }
+
+  log("sync: reloading from", s.pobCachePath);
+  await character.reload(s.pobCachePath);
+  announceImportUntil = Date.now() + AWAIT_IMPORT_MS;
+  const cur = character.current;
+  if (!cur) {
+    openPobOfferUntil = Date.now() + 30_000;
+    popup.show({
+      kind: "message",
+      tone: "error",
+      title: "No character from PoB2 yet",
+      text: `${character.lastError ?? "Import your character in Path of Building 2."}\nPress ${syncKeyLabel()} again to open PoB2.`,
+    });
+    return;
+  }
+  const stale = Date.now() - cur.importedAt > STALE_MS;
+  openPobOfferUntil = stale ? Date.now() + 30_000 : 0;
+  log("sync: loaded", cur.character.name, "imported", ago(cur.importedAt));
+  popup.show({
+    kind: "message",
+    tone: "info",
+    title: stale ? "Character synced, but the import is old" : "Character synced",
+    text:
+      `${describe(cur.character)}\nImported in PoB2 ${ago(cur.importedAt)}.` +
+      (stale ? `\nPress ${syncKeyLabel()} again to open PoB2 and re-import.` : ""),
+  });
+}
+
+/** A new import landed (PoB2 → file watcher). Announce it if the user asked for a sync. */
+function onImported(): void {
+  const cur = character.current;
+  if (!cur || Date.now() > announceImportUntil) return;
+  announceImportUntil = 0;
+  log("sync: new import picked up", cur.character.name);
+  popup.show({ kind: "message", tone: "info", title: "Character updated from PoB2", text: `${describe(cur.character)}\nImported just now.` });
+}
+
+const hotkeys = () => ({ compare: settings.get().hotkey, sync: settings.get().syncHotkey });
+
+// ---------------------------------------------------------------------------
 // Windows & tray
 // ---------------------------------------------------------------------------
 function openSettings(): void {
@@ -164,10 +244,11 @@ function updateTray(): void {
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: status, enabled: false },
-      { label: `Hotkey: ${hotkeyLabel(s.hotkey)}`, enabled: false },
+      { label: `Compare: ${hotkeyLabel(s.hotkey)}`, enabled: false },
+      { label: `Sync character: ${hotkeyLabel(s.syncHotkey)}`, enabled: false },
       { type: "separator" },
       { label: "Settings…", click: openSettings },
-      { label: "Reload character from PoB2", click: () => void character.reload(settings.get().pobCachePath) },
+      { label: "Sync character from PoB2", click: () => void onSync(true) },
       { type: "separator" },
       { label: canRebuild() ? "Rebuild && restart" : "Restart", click: () => void restartFromTray() },
       { label: "Quit", click: () => app.quit() },
@@ -211,10 +292,11 @@ app.whenReady().then(async () => {
 
   bridge.on("status", broadcastState);
   character.on("change", broadcastState);
+  character.on("imported", onImported);
 
   let prev = settings.get();
   settings.on("change", (next: Settings) => {
-    hooks.setHotkey(next.hotkey);
+    hooks.setHotkeys(hotkeys());
     if (next.pobCachePath !== prev.pobCachePath) void character.start(next.pobCachePath);
     else if (next.resistancePenalty !== prev.resistancePenalty) void character.applyConfig();
     prev = next;
@@ -222,7 +304,7 @@ app.whenReady().then(async () => {
     broadcastState();
   });
 
-  hooks.on("hotkey", () => void onHotkey());
+  hooks.on("hotkey", (name: HotkeyName) => void (name === "sync" ? onSync() : onHotkey()));
   hooks.on("escape", () => popup.hide("escape"));
   hooks.on("mousedown", (button: number) => popup.onMouseDown(button));
   hooks.on("mouseup", () => popup.onMouseUp());
@@ -234,7 +316,7 @@ app.whenReady().then(async () => {
   // Dev/test: `electron . --test-item <file>` shows a comparison without touching the game.
   const testIdx = process.argv.indexOf("--test-item");
   const testItem = testIdx >= 0 ? process.argv[testIdx + 1] : undefined;
-  if (!testItem) hooks.start(settings.get().hotkey);
+  if (!testItem) hooks.start(hotkeys());
 
   await character.start(settings.get().pobCachePath).catch(() => {});
   log("app started; log at", logPath());
@@ -250,6 +332,10 @@ app.whenReady().then(async () => {
   }
   if (process.argv.includes("--settings")) openSettings();
   if (process.argv.includes("--test-restart")) setTimeout(() => void restartApp(), 4000);
+  if (process.argv.includes("--test-sync")) {
+    // sync → (stale) second press → opens/focuses PoB2
+    setTimeout(() => void onSync(true), 1000);
+  }
 });
 
 app.on("will-quit", () => {

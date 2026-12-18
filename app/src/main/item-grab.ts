@@ -22,27 +22,28 @@ function keycodeFor(key: string): number | undefined {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+export type HotkeyName = "compare" | "sync";
+
 /**
  * Emits:
- *  - "hotkey"      when the configured hotkey is pressed
- *  - "escape"      when Escape is pressed
- *  - "mousemove"   ({x, y} in DIP screen coords), throttled
+ *  - "hotkey" (name) when one of the configured hotkeys is pressed
+ *  - "escape"        when Escape is pressed
+ *  - "mousemove"     ({x, y} in DIP screen coords), throttled
  *  - "mousedown", "mouseup"
  */
 export class InputHooks extends EventEmitter {
-  private hotkey?: Hotkey;
-  private hotkeyCode?: number;
-  private hotkeyHeld = false;
-  private heldTimer?: NodeJS.Timeout;
+  private hotkeys: Array<{ name: HotkeyName; hotkey: Hotkey; code?: number }> = [];
+  private held = new Map<number, NodeJS.Timeout>(); // keycode -> safety timer
   private lastMove = 0;
 
-  start(hotkey: Hotkey): void {
-    this.setHotkey(hotkey);
+  start(hotkeys: Record<HotkeyName, Hotkey>): void {
+    this.setHotkeys(hotkeys);
     uIOhook.on("keydown", (e) => this.onKeyDown(e));
     uIOhook.on("keyup", (e) => {
-      if (e.keycode === this.hotkeyCode) {
-        this.hotkeyHeld = false;
-        clearTimeout(this.heldTimer);
+      const t = this.held.get(e.keycode);
+      if (t) {
+        clearTimeout(t);
+        this.held.delete(e.keycode);
       }
     });
     uIOhook.on("mousemove", () => {
@@ -61,9 +62,12 @@ export class InputHooks extends EventEmitter {
     uIOhook.stop();
   }
 
-  setHotkey(hotkey: Hotkey): void {
-    this.hotkey = hotkey;
-    this.hotkeyCode = keycodeFor(hotkey.key);
+  setHotkeys(hotkeys: Record<HotkeyName, Hotkey>): void {
+    this.hotkeys = (Object.keys(hotkeys) as HotkeyName[]).map((name) => ({
+      name,
+      hotkey: hotkeys[name],
+      code: keycodeFor(hotkeys[name].key),
+    }));
   }
 
   private onKeyDown(e: UiohookKeyboardEvent): void {
@@ -71,20 +75,22 @@ export class InputHooks extends EventEmitter {
       this.emit("escape");
       return;
     }
-    const h = this.hotkey;
-    if (!h || e.keycode !== this.hotkeyCode) return;
+    const candidates = this.hotkeys.filter((h) => h.code === e.keycode);
+    if (!candidates.length) return;
+    // Modifiers must match exactly, so Ctrl+G and Ctrl+Shift+G are different hotkeys.
     const mods = modifiersDown();
-    if (mods.ctrl !== h.ctrl || mods.shift !== h.shift || mods.alt !== h.alt) return;
-    if (this.hotkeyHeld) {
+    const hit = candidates.find(
+      ({ hotkey: h }) => mods.ctrl === h.ctrl && mods.shift === h.shift && mods.alt === h.alt,
+    );
+    if (!hit) return;
+    if (this.held.has(e.keycode)) {
       log("hotkey: ignored as key repeat");
       return;
     }
-    this.hotkeyHeld = true;
     // Safety net: if the key-up is ever missed, don't stay locked out.
-    clearTimeout(this.heldTimer);
-    this.heldTimer = setTimeout(() => (this.hotkeyHeld = false), 1500);
-    log("hotkey: pressed");
-    this.emit("hotkey");
+    this.held.set(e.keycode, setTimeout(() => this.held.delete(e.keycode), 1500));
+    log(`hotkey: ${hit.name} pressed`);
+    this.emit("hotkey", hit.name);
   }
 }
 

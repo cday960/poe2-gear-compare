@@ -69,12 +69,64 @@ export function modifiersDown(): { ctrl: boolean; shift: boolean; alt: boolean }
   return { ctrl: isDown(VK_CONTROL), shift: isDown(VK_SHIFT), alt: isDown(VK_MENU) };
 }
 
-export function foregroundWindowTitle(): string {
-  const hwnd = GetForegroundWindow();
+function windowTitle(hwnd: unknown): string {
   if (!hwnd) return "";
   const buf = Buffer.alloc(512 * 2);
   const len = GetWindowTextW(hwnd, buf, 512) as number;
   return buf.toString("utf16le", 0, Math.max(0, len) * 2);
+}
+
+export function foregroundWindowTitle(): string {
+  return windowTitle(GetForegroundWindow());
+}
+
+// --- Finding and focusing another app's window (used to bring PoB2 forward) ---------
+const kernel32 = koffi.load("kernel32.dll");
+const EnumWindowsProc = koffi.proto("bool __stdcall EnumWindowsProc(void *hWnd, intptr_t lParam)");
+const EnumWindows = user32.func("bool __stdcall EnumWindows(EnumWindowsProc *cb, intptr_t lParam)");
+const IsWindowVisible = user32.func("bool __stdcall IsWindowVisible(void *hWnd)");
+const IsIconic = user32.func("bool __stdcall IsIconic(void *hWnd)");
+const ShowWindow = user32.func("bool __stdcall ShowWindow(void *hWnd, int nCmdShow)");
+const SetForegroundWindow = user32.func("bool __stdcall SetForegroundWindow(void *hWnd)");
+const BringWindowToTop = user32.func("bool __stdcall BringWindowToTop(void *hWnd)");
+const GetWindowThreadProcessId = user32.func("uint32 __stdcall GetWindowThreadProcessId(void *hWnd, void *lpdwProcessId)");
+const AttachThreadInput = user32.func("bool __stdcall AttachThreadInput(uint32 idAttach, uint32 idAttachTo, bool fAttach)");
+const GetCurrentThreadId = kernel32.func("uint32 __stdcall GetCurrentThreadId()");
+const SW_RESTORE = 9;
+
+/** First visible top-level window whose title matches. */
+export function findWindow(match: (title: string) => boolean): unknown | null {
+  let found: unknown = null;
+  EnumWindows((hwnd: unknown) => {
+    if (IsWindowVisible(hwnd) && match(windowTitle(hwnd))) {
+      found = hwnd;
+      return false; // stop
+    }
+    return true;
+  }, 0);
+  return found;
+}
+
+/**
+ * Bring a window to the front. Windows only lets the app that owns the foreground take it
+ * away, so we briefly attach to the foreground window's input thread first (the usual trick).
+ */
+export function focusWindow(hwnd: unknown): boolean {
+  if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
+  const fg = GetForegroundWindow();
+  const fgThread = fg ? (GetWindowThreadProcessId(fg, null) as number) : 0;
+  const me = GetCurrentThreadId() as number;
+  const attach = fgThread !== 0 && fgThread !== me;
+  if (attach) AttachThreadInput(me, fgThread, true);
+  BringWindowToTop(hwnd);
+  const ok = SetForegroundWindow(hwnd) as boolean;
+  if (attach) AttachThreadInput(me, fgThread, false);
+  return ok;
+}
+
+export function foregroundIs(hwnd: unknown): boolean {
+  const fg = GetForegroundWindow();
+  return !!fg && !!hwnd && koffi.address(fg) === koffi.address(hwnd);
 }
 
 export function isGameFocused(): boolean {

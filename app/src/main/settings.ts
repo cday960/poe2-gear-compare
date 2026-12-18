@@ -7,6 +7,7 @@ import { paths } from "./paths";
 function defaults(): Settings {
   return {
     hotkey: { key: "G", ctrl: true, shift: false, alt: false },
+    syncHotkey: { key: "G", ctrl: true, shift: true, alt: false },
     selectedSkills: [],
     pobCachePath: paths.defaultPobCache,
     requireGameFocus: true,
@@ -23,7 +24,7 @@ class SettingsStore extends EventEmitter {
     try {
       const saved = JSON.parse(readFileSync(paths.settingsFile, "utf8"));
       const d = defaults();
-      this.value = { ...d, ...saved, hotkey: { ...d.hotkey, ...saved.hotkey } };
+      this.value = { ...d, ...saved, hotkey: { ...d.hotkey, ...saved.hotkey }, syncHotkey: { ...d.syncHotkey, ...saved.syncHotkey } };
     } catch {
       this.value = defaults();
     }

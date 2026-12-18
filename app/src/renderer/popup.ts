@@ -111,7 +111,7 @@ function renderResult(result: CompareResult, detailed: boolean): void {
 
 function renderMessage(title: string, text: string, toneName: "info" | "error"): void {
   const box = el("div", `message ${toneName}`);
-  box.append(el("div", "message-title", title), el("div", "", text));
+  box.append(el("div", "message-title", title), el("div", "message-text", text));
   root.append(box);
 }
 

@@ -14,6 +14,16 @@ calculation engine, run headless.
 - **app/** is the Electron overlay: hotkey, item copy (simulated Ctrl+C), popup and settings.
 - **vendor/** (not tracked) holds a copy of PoB2's Lua source and its runtime DLLs.
 
+## Hotkeys
+
+| Hotkey | What it does |
+|---|---|
+| **Ctrl+G** over an item | Compare it with what you have equipped. Press again for PoB's full stat list. Hold Ctrl to drag the popup. |
+| **Ctrl+Shift+G** | Sync your character: reloads PoB2's latest import and shows how old it is. If it's more than 10 minutes old, press again to bring PoB2 to the front (or start it), then click **Import** there; the overlay announces the new import when it lands. |
+
+Both can be changed in Settings. The overlay never talks to GGG itself: it only reads what
+PoB2 imported.
+
 ## Setup (fresh clone)
 
 Needs Windows, Node.js, LuaJIT and an installed Path of Building 2.

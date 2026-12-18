@@ -73,3 +73,4 @@ html, body {
 /* Hold Ctrl: grabbable */
 #root { transition: border-color 80ms; }
 #root.interactive { border-color: var(--border-hi); box-shadow: 0 0 0 1px var(--border-hi); cursor: grab; }
+.message .message-text { white-space: pre-line; line-height: 1.45; }

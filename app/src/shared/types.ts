@@ -85,6 +85,8 @@ export interface Hotkey {
 
 export interface Settings {
   hotkey: Hotkey;
+  /** Re-sync the character from PoB2's latest import. */
+  syncHotkey: Hotkey;
   /** Skill labels to show DPS for. Empty = pick the top skills automatically. */
   selectedSkills: string[];
   /** Path to the file PoB2 writes after each character import. */
@@ -106,6 +108,7 @@ export interface AppState {
   bridgeError?: string;
   character?: CharacterInfo;
   characterLoadedAt?: number;
+  characterImportedAt?: number;
   characterError?: string;
   skills: SkillInfo[];
   defence?: DefenceInfo;

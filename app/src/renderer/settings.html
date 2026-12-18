@@ -12,7 +12,7 @@
       <h2>Character</h2>
       <div id="status" class="status"></div>
       <div class="row">
-        <button id="reload">Reload from PoB2</button>
+        <button id="reload">Sync from PoB2</button>
         <span class="muted">Updates automatically whenever you import in Path of Building 2.</span>
       </div>
     </section>
@@ -41,8 +41,9 @@
     </section>
 
     <section>
-      <h2>Hotkey</h2>
+      <h2>Hotkeys</h2>
       <div class="row">
+        <span class="hk-name">Compare item</span>
         <label><input type="checkbox" id="hk-ctrl"> Ctrl</label>
         <label><input type="checkbox" id="hk-shift"> Shift</label>
         <label><input type="checkbox" id="hk-alt"> Alt</label>
@@ -50,6 +51,16 @@
         <select id="hk-key"></select>
         <span id="hk-warn" class="warn"></span>
       </div>
+      <div class="row">
+        <span class="hk-name">Sync character</span>
+        <label><input type="checkbox" id="sk-ctrl"> Ctrl</label>
+        <label><input type="checkbox" id="sk-shift"> Shift</label>
+        <label><input type="checkbox" id="sk-alt"> Alt</label>
+        <span>+</span>
+        <select id="sk-key"></select>
+        <span id="sk-warn" class="warn"></span>
+      </div>
+      <p class="muted">Sync reloads your latest PoB2 import and shows how old it is. Press it twice to bring PoB2 forward and re-import.</p>
     </section>
 
     <section>

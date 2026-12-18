@@ -51,6 +51,7 @@ function renderStatus(): void {
     const c = state.character;
     box.append(...row("Character", `${c.name} · level ${c.level} ${c.class}`));
     box.append(...row("League", c.league));
+    if (state.characterImportedAt) box.append(...row("Imported in PoB2", new Date(state.characterImportedAt).toLocaleString()));
     if (state.characterLoadedAt) box.append(...row("Loaded", new Date(state.characterLoadedAt).toLocaleTimeString()));
   }
   if (state.characterError) {
@@ -160,23 +161,38 @@ function renderPosition(): void {
   $<HTMLButtonElement>("pos-reset").disabled = !p;
 }
 
+type HotkeyField = "hotkey" | "syncHotkey";
+const HOTKEY_ROWS: Array<[HotkeyField, string]> = [
+  ["hotkey", "hk"],
+  ["syncHotkey", "sk"],
+];
+const labelOf = (h: Settings["hotkey"]) =>
+  [h.ctrl && "Ctrl", h.shift && "Shift", h.alt && "Alt", h.key.toUpperCase()].filter(Boolean).join("+");
+
 function renderHotkey(): void {
-  const h = settings.hotkey;
-  $<HTMLInputElement>("hk-ctrl").checked = h.ctrl;
-  $<HTMLInputElement>("hk-shift").checked = h.shift;
-  $<HTMLInputElement>("hk-alt").checked = h.alt;
-  $<HTMLSelectElement>("hk-key").value = h.key.toUpperCase();
-  const label = [h.ctrl && "Ctrl", h.shift && "Shift", h.alt && "Alt", h.key.toUpperCase()].filter(Boolean).join("+");
-  $("hk-warn").textContent = RESERVED.has(label) ? `${label} is already used by the game` : "";
+  for (const [field, p] of HOTKEY_ROWS) {
+    const h = settings[field];
+    $<HTMLInputElement>(`${p}-ctrl`).checked = h.ctrl;
+    $<HTMLInputElement>(`${p}-shift`).checked = h.shift;
+    $<HTMLInputElement>(`${p}-alt`).checked = h.alt;
+    $<HTMLSelectElement>(`${p}-key`).value = h.key.toUpperCase();
+    const label = labelOf(h);
+    const other = settings[field === "hotkey" ? "syncHotkey" : "hotkey"];
+    $(`${p}-warn`).textContent = RESERVED.has(label)
+      ? `${label} is already used by the game`
+      : label === labelOf(other)
+        ? "same as the other hotkey"
+        : "";
+  }
 }
 
-async function saveHotkey(): Promise<void> {
+async function saveHotkey(field: HotkeyField, p: string): Promise<void> {
   settings = await window.api.updateSettings({
-    hotkey: {
-      key: $<HTMLSelectElement>("hk-key").value,
-      ctrl: $<HTMLInputElement>("hk-ctrl").checked,
-      shift: $<HTMLInputElement>("hk-shift").checked,
-      alt: $<HTMLInputElement>("hk-alt").checked,
+    [field]: {
+      key: $<HTMLSelectElement>(`${p}-key`).value,
+      ctrl: $<HTMLInputElement>(`${p}-ctrl`).checked,
+      shift: $<HTMLInputElement>(`${p}-shift`).checked,
+      alt: $<HTMLInputElement>(`${p}-alt`).checked,
     },
   });
   renderHotkey();
@@ -185,9 +201,13 @@ async function saveHotkey(): Promise<void> {
 async function init(): Promise<void> {
   [settings, state] = await Promise.all([window.api.getSettings(), window.api.getState()]);
 
-  const sel = $<HTMLSelectElement>("hk-key");
-  for (const k of KEYS) sel.append(new Option(k, k));
-  for (const id of ["hk-ctrl", "hk-shift", "hk-alt", "hk-key"]) $(id).addEventListener("change", saveHotkey);
+  for (const [field, p] of HOTKEY_ROWS) {
+    const sel = $<HTMLSelectElement>(`${p}-key`);
+    for (const k of KEYS) sel.append(new Option(k, k));
+    for (const part of ["ctrl", "shift", "alt", "key"]) {
+      $(`${p}-${part}`).addEventListener("change", () => void saveHotkey(field, p));
+    }
+  }
 
   const focus = $<HTMLInputElement>("opt-focus");
   const restore = $<HTMLInputElement>("opt-restore");

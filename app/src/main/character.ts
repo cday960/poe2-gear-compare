@@ -4,7 +4,7 @@
 // including the character list. So we only accept bodies that contain a full character,
 // and keep our own copy of the last good one to fall back on.
 import { EventEmitter } from "node:events";
-import { copyFileSync, existsSync, readFileSync, watch, type FSWatcher } from "node:fs";
+import { copyFileSync, existsSync, readFileSync, statSync, watch, type FSWatcher } from "node:fs";
 import { basename, dirname } from "node:path";
 import type { CharacterInfo, DefenceInfo, PobConfig, SkillInfo } from "../shared/types";
 import type { PobBridge } from "./bridge";
@@ -17,6 +17,8 @@ export interface LoadedCharacter {
   skills: SkillInfo[];
   defence: DefenceInfo;
   loadedAt: number;
+  /** When PoB2 wrote this character (file time of the import), ms since epoch. */
+  importedAt: number;
 }
 
 function isFullCharacter(file: string): boolean {
@@ -29,6 +31,10 @@ function isFullCharacter(file: string): boolean {
   }
 }
 
+/**
+ * Emits "change" on any state change, and "imported" (LoadedCharacter) when a *new* import
+ * from PoB2 was picked up by the file watcher.
+ */
 export class CharacterSource extends EventEmitter {
   private watcher?: FSWatcher;
   private debounce?: NodeJS.Timeout;
@@ -91,12 +97,15 @@ export class CharacterSource extends EventEmitter {
       if (file && file.toLowerCase() !== name) return;
       clearTimeout(this.debounce);
       this.debounce = setTimeout(() => {
-        if (isFullCharacter(cachePath)) void this.ingest(cachePath);
+        if (isFullCharacter(cachePath)) {
+          void this.ingest(cachePath).then(() => this.current && this.emit("imported", this.current));
+        }
       }, DEBOUNCE_MS);
     });
   }
 
   private async ingest(cachePath: string): Promise<void> {
+    // copyFileSync (CopyFileW) keeps the file time, so it still says when PoB2 imported.
     copyFileSync(cachePath, paths.lastCharacterFile);
     await this.load(paths.lastCharacterFile);
   }
@@ -104,7 +113,13 @@ export class CharacterSource extends EventEmitter {
   private async load(file: string): Promise<void> {
     try {
       const res = await this.bridge.loadCharacter(file, this.getConfig());
-      this.current = { character: res.character, skills: res.skills, defence: res.defence, loadedAt: Date.now() };
+      let importedAt = Date.now();
+      try {
+        importedAt = statSync(file).mtimeMs;
+      } catch {
+        /* keep now */
+      }
+      this.current = { character: res.character, skills: res.skills, defence: res.defence, loadedAt: Date.now(), importedAt };
       this.lastError = undefined;
       this.emit("change");
     } catch (err) {

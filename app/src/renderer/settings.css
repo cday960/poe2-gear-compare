@@ -50,3 +50,4 @@ input[type="number"] {
 }
 .skills label.sub { padding-left: 14px; color: #bdb5a8; }
 .build-err { white-space: pre-wrap; font-size: 11px; color: #e08a7a; background: #1d1714; padding: 8px; border-radius: 4px; max-height: 160px; overflow: auto; margin: 8px 0 0; }
+.hk-name { min-width: 110px; }
