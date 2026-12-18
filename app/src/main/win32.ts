@@ -132,3 +132,13 @@ export function foregroundIs(hwnd: unknown): boolean {
 export function isGameFocused(): boolean {
   return GAME_TITLES.has(foregroundWindowTitle().trim());
 }
+
+/** HWND from BrowserWindow.getNativeWindowHandle(). */
+export function hwndFromHandle(buf: Buffer): unknown {
+  return koffi.decode(buf, "void *");
+}
+
+/** The current foreground window, to hand focus back to later. */
+export function foregroundWindow(): unknown | null {
+  return GetForegroundWindow() || null;
+}

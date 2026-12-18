@@ -1,0 +1,40 @@
+PoE2 Gear Compare - how to use
+==============================
+
+Hover an item in Path of Exile 2, press Ctrl+G, and see how it compares to what you
+have equipped: DPS for your skills, life, mana, ES, attributes and resistances.
+The numbers come from Path of Building 2's own calculations.
+
+BEFORE YOU START
+1. Install Path of Building 2 (PoE2 version):
+   https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/releases
+2. In PoB2: Import/Export Build -> log in -> pick your character -> Import.
+   The overlay reads that import automatically. It never logs in to your account itself.
+
+INSTALL
+- Setup.exe: run it and follow the steps. Windows may say "Windows protected your PC"
+  because the app isn't code-signed: click "More info" -> "Run anyway".
+- Portable zip: extract the whole folder anywhere and run "PoE2 Gear Compare.exe".
+
+USING IT
+- The app lives in the system tray (gold diamond, near the clock). Click it for Settings.
+- Ctrl+G over an item: compare it. Press again for Path of Building's full stat list.
+- Hold Ctrl while the popup is open to drag it somewhere else; it remembers the spot.
+- Ctrl+Shift+G: sync your character. If your PoB2 import is old, press it again to bring
+  PoB2 to the front, then click Import there; the overlay updates by itself.
+- Ctrl+Shift+S: open Settings on top of the game. Esc (or the hotkey again, or clicking
+  the game) puts it away. Use Windowed or Borderless mode in PoE2 for this; exclusive
+  Fullscreen minimizes the game when another window takes focus.
+- Esc or moving the mouse away closes the popup.
+
+SETTINGS (tray icon -> Settings)
+- Skills to compare: tick the skills (and parts of skills, like "Vs Frozen") you care about.
+  Nothing ticked = your top 3 by DPS.
+- Resistances: endgame penalty (-60%) is the default. Still in the campaign? Type the fire
+  resistance shown in brackets on your character sheet and press Calibrate.
+- Hotkeys can be changed.
+
+TROUBLESHOOTING
+- "No character loaded": import your character in PoB2 (see above), then press Ctrl+Shift+G.
+- Hotkey does nothing: by default it only works while Path of Exile 2 is the active window.
+- Debug log: %APPDATA%\poe2-gear-compare\debug.log

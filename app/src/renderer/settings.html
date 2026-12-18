@@ -7,6 +7,11 @@
   <link rel="stylesheet" href="settings.css">
 </head>
 <body>
+  <div id="overlay-bar" class="overlay-bar" hidden>
+    <span>In-game overlay</span>
+    <span class="muted"><b id="overlay-key">Esc</b> or click the game to go back</span>
+    <button id="overlay-close">Back to game</button>
+  </div>
   <main>
     <section>
       <h2>Character</h2>
@@ -60,7 +65,16 @@
         <select id="sk-key"></select>
         <span id="sk-warn" class="warn"></span>
       </div>
-      <p class="muted">Sync reloads your latest PoB2 import and shows how old it is. Press it twice to bring PoB2 forward and re-import.</p>
+      <div class="row">
+        <span class="hk-name">Settings overlay</span>
+        <label><input type="checkbox" id="ov-ctrl"> Ctrl</label>
+        <label><input type="checkbox" id="ov-shift"> Shift</label>
+        <label><input type="checkbox" id="ov-alt"> Alt</label>
+        <span>+</span>
+        <select id="ov-key"></select>
+        <span id="ov-warn" class="warn"></span>
+      </div>
+      <p class="muted">Sync reloads your latest PoB2 import and shows how old it is. Press it twice to bring PoB2 forward and re-import. The settings overlay opens this window on top of the game (works in Windowed / Borderless mode).</p>
     </section>
 
     <section>

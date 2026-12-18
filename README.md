@@ -20,6 +20,7 @@ calculation engine, run headless.
 |---|---|
 | **Ctrl+G** over an item | Compare it with what you have equipped. Press again for PoB's full stat list. Hold Ctrl to drag the popup. |
 | **Ctrl+Shift+G** | Sync your character: reloads PoB2's latest import and shows how old it is. If it's more than 10 minutes old, press again to bring PoB2 to the front (or start it), then click **Import** there; the overlay announces the new import when it lands. |
+| **Ctrl+Shift+S** | Show Settings as an overlay on top of the game; Esc, the hotkey again, or clicking the game hands focus back. Needs Windowed or Borderless mode (exclusive fullscreen minimizes when another window takes focus). |
 
 Both can be changed in Settings. The overlay never talks to GGG itself: it only reads what
 PoB2 imported.
@@ -42,15 +43,23 @@ npm start
 In `app/`:
 
 ```powershell
-npm run dist             # -> app/release/win-unpacked/PoE2 Gear Compare.exe
-npm run dist:installer   # -> app/release/PoE2 Gear Compare Setup <version>.exe
+npm run dist      # quick local build -> app/release/<version>/win-unpacked/
+npm run release   # shareable release -> app/release/<version>/
 ```
 
-`dist` makes a folder you can run in place (pin the exe to Start or the taskbar).
+`npm run release` needs a clean commit (or `-- --allow-dirty`) and produces:
+
+| File | For |
+|---|---|
+| `PoE2-Gear-Compare-<version>-Setup.exe` | installer (recommended for friends) |
+| `PoE2-Gear-Compare-<version>-portable.zip` | extract and run, no install |
+| `SHA256SUMS.txt` | checksums |
+| `RELEASE_NOTES.md` | text for the GitHub release (install steps, hotkeys, changes since the last tag) |
+
 The build carries its own copy of PoB2 with the passive-tree images left out (~58 MB
-instead of ~450 MB; the headless engine never draws them). It uses the same settings folder
-as `npm start`, and only one copy can run at a time. Run `npm run dist` again after
-`npm run sync-pob` or after code changes.
+instead of ~450 MB; the headless engine never draws them), plus `How to use.txt` and
+third-party notices. It contains no personal data: each user's character comes from their
+own PoB2 import. Bump `version` in `app/package.json` before each new release.
 
 ## Restarting after code changes
 

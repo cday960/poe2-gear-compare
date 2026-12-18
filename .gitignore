@@ -26,6 +26,7 @@ settings.json
 *.pem
 *.key
 .claude/settings.local.json
+CLAUDE.md
 
 # ---------------------------------------------------------------------------
 # Logs & scratch

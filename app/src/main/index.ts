@@ -1,5 +1,5 @@
 import "./userdata"; // must stay first
-import { app, BrowserWindow, ipcMain, Menu, nativeImage, Tray } from "electron";
+import { app, BrowserWindow, ipcMain, Menu, nativeImage, screen, Tray } from "electron";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { canRebuild, restartApp } from "./restart";
@@ -11,7 +11,7 @@ import { ago, AWAIT_IMPORT_MS, describe, openPoB2, STALE_MS } from "./pob-sync";
 import { Popup } from "./popup";
 import { settings } from "./settings";
 import { log, logPath } from "./log";
-import { foregroundWindowTitle, isGameFocused } from "./win32";
+import { focusWindow, foregroundWindow, foregroundWindowTitle, hwndFromHandle, isGameFocused } from "./win32";
 
 const POB_FOCUSED = /Path of Building \(PoE2\)\s*$/;
 
@@ -183,20 +183,84 @@ function onImported(): void {
   popup.show({ kind: "message", tone: "info", title: "Character updated from PoB2", text: `${describe(cur.character)}\nImported just now.` });
 }
 
-const hotkeys = () => ({ compare: settings.get().hotkey, sync: settings.get().syncHotkey });
+const hotkeys = () => ({
+  compare: settings.get().hotkey,
+  sync: settings.get().syncHotkey,
+  settings: settings.get().settingsHotkey,
+});
 
 // ---------------------------------------------------------------------------
 // Windows & tray
 // ---------------------------------------------------------------------------
-function openSettings(): void {
+// ---------------------------------------------------------------------------
+// Settings as an in-game overlay (Ctrl+Shift+S)
+// ---------------------------------------------------------------------------
+let settingsOverlay = false;
+/** Window that had focus when the overlay opened (the game), to hand focus back to. */
+let returnFocusTo: unknown | null = null;
+
+function setOverlayMode(on: boolean): void {
+  settingsOverlay = on;
+  if (!settingsWin || settingsWin.isDestroyed()) return;
+  // "screen-saver" is the highest always-on-top level: stays above a borderless game.
+  settingsWin.setAlwaysOnTop(on, "screen-saver");
+  settingsWin.setSkipTaskbar(on);
+  settingsWin.webContents.send("settings:overlay", on);
+}
+
+function showSettingsOverlay(): void {
+  returnFocusTo = foregroundWindow();
+  const created = !settingsWin || settingsWin.isDestroyed();
+  openSettings(false);
+  const win = settingsWin!;
+  // Centre it on the monitor the game (cursor) is on.
+  const wa = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+  const height = Math.min(940, wa.height - 40);
+  win.setBounds({ x: Math.round(wa.x + (wa.width - 560) / 2), y: Math.round(wa.y + (wa.height - height) / 2), width: 560, height });
+  setOverlayMode(true);
+  const focus = () => {
+    // Windows won't let a background app take focus with a plain focus(); same trick as for PoB2.
+    win.show();
+    log("settings overlay: focus", focusWindow(hwndFromHandle(win.getNativeWindowHandle())) ? "ok" : "refused");
+  };
+  if (created) win.once("ready-to-show", focus);
+  else focus();
+}
+
+function hideSettingsOverlay(restoreFocus: boolean): void {
+  if (!settingsWin || settingsWin.isDestroyed() || !settingsOverlay) return;
+  setOverlayMode(false);
+  settingsWin.hide();
+  if (restoreFocus && returnFocusTo) focusWindow(returnFocusTo);
+  returnFocusTo = null;
+  log("settings overlay: hidden", restoreFocus ? "(focus back to game)" : "(game clicked)");
+}
+
+function onSettingsHotkey(): void {
+  if (settingsWin && !settingsWin.isDestroyed() && settingsWin.isVisible() && (settingsOverlay || settingsWin.isFocused())) {
+    if (settingsOverlay) hideSettingsOverlay(true);
+    else settingsWin.hide();
+    return;
+  }
+  if (settings.get().requireGameFocus && !isGameFocused()) {
+    log("settings hotkey: ignored, foreground window is", foregroundWindowTitle());
+    return;
+  }
+  showSettingsOverlay();
+}
+
+/** Open Settings. From the tray it's a normal window; overlay mode is only via the hotkey. */
+function openSettings(normal = true): void {
   if (settingsWin && !settingsWin.isDestroyed()) {
+    if (normal && settingsOverlay) setOverlayMode(false);
     settingsWin.show();
-    settingsWin.focus();
+    if (normal) settingsWin.focus();
     return;
   }
   settingsWin = new BrowserWindow({
     width: 560,
     height: 940,
+    show: normal,
     title: "PoE2 Gear Compare – Settings",
     backgroundColor: "#141210",
     autoHideMenuBar: true,
@@ -207,7 +271,17 @@ function openSettings(): void {
     },
   });
   settingsWin.loadFile(join(__dirname, "..", "renderer", "settings.html"));
-  settingsWin.on("closed", () => (settingsWin = undefined));
+  settingsWin.on("closed", () => {
+    settingsWin = undefined;
+    settingsOverlay = false;
+  });
+  // Clicking back into the game puts the overlay away (dropdowns etc. don't count).
+  settingsWin.on("blur", () => {
+    if (!settingsOverlay) return;
+    setTimeout(() => {
+      if (settingsOverlay && settingsWin && !settingsWin.isFocused() && isGameFocused()) hideSettingsOverlay(false);
+    }, 150);
+  });
 }
 
 /** A small gold diamond, drawn in code so there is no icon file to ship yet. */
@@ -246,8 +320,9 @@ function updateTray(): void {
       { label: status, enabled: false },
       { label: `Compare: ${hotkeyLabel(s.hotkey)}`, enabled: false },
       { label: `Sync character: ${hotkeyLabel(s.syncHotkey)}`, enabled: false },
+      { label: `Settings overlay: ${hotkeyLabel(s.settingsHotkey)}`, enabled: false },
       { type: "separator" },
-      { label: "Settings…", click: openSettings },
+      { label: "Settings…", click: () => openSettings() },
       { label: "Sync character from PoB2", click: () => void onSync(true) },
       { type: "separator" },
       { label: canRebuild() ? "Rebuild && restart" : "Restart", click: () => void restartFromTray() },
@@ -265,6 +340,7 @@ ipcMain.handle("state:get", () => appState());
 ipcMain.handle("character:reload", () => character.reload(settings.get().pobCachePath));
 ipcMain.handle("app:info", () => ({ version: app.getVersion(), packaged: app.isPackaged, canRebuild: canRebuild() }));
 ipcMain.handle("app:restart", () => restartApp());
+ipcMain.on("settings:dismiss", () => hideSettingsOverlay(true));
 
 async function restartFromTray(): Promise<void> {
   const r = await restartApp();
@@ -276,7 +352,7 @@ async function restartFromTray(): Promise<void> {
 // ---------------------------------------------------------------------------
 // Startup
 // ---------------------------------------------------------------------------
-app.on("second-instance", openSettings);
+app.on("second-instance", () => openSettings());
 app.on("window-all-closed", () => {
   /* keep running in the tray */
 });
@@ -288,7 +364,7 @@ app.whenReady().then(async () => {
     (pos) => settings.update({ popupPosition: pos }),
   );
   tray = new Tray(trayIcon());
-  tray.on("click", openSettings);
+  tray.on("click", () => openSettings());
 
   bridge.on("status", broadcastState);
   character.on("change", broadcastState);
@@ -304,7 +380,11 @@ app.whenReady().then(async () => {
     broadcastState();
   });
 
-  hooks.on("hotkey", (name: HotkeyName) => void (name === "sync" ? onSync() : onHotkey()));
+  hooks.on("hotkey", (name: HotkeyName) => {
+    if (name === "sync") void onSync();
+    else if (name === "settings") onSettingsHotkey();
+    else void onHotkey();
+  });
   hooks.on("escape", () => popup.hide("escape"));
   hooks.on("mousedown", (button: number) => popup.onMouseDown(button));
   hooks.on("mouseup", () => popup.onMouseUp());
@@ -331,6 +411,14 @@ app.whenReady().then(async () => {
     }
   }
   if (process.argv.includes("--settings")) openSettings();
+  if (process.argv.includes("--test-overlay")) {
+    // overlay on → (3 s) dismiss as if Esc → (2 s) on again → (3 s) toggle off via hotkey path
+    setTimeout(showSettingsOverlay, 1500);
+    setTimeout(() => hideSettingsOverlay(true), 4500);
+    setTimeout(showSettingsOverlay, 6500);
+    setTimeout(onSettingsHotkey, 9500);
+    for (const t of [3000, 5500, 8000, 10500]) setTimeout(() => log("test-overlay: foreground =", foregroundWindowTitle(), "| overlay", settingsOverlay, "| onTop", settingsWin?.isAlwaysOnTop()), t);
+  }
   if (process.argv.includes("--test-restart")) setTimeout(() => void restartApp(), 4000);
   if (process.argv.includes("--test-sync")) {
     // sync → (stale) second press → opens/focuses PoB2

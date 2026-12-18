@@ -1,0 +1,18 @@
+PoE2 Gear Compare bundles the following third-party software. Each is used under the
+MIT License; full texts are in the linked projects (and resources/vendor/pob2/LICENSE.md
+for Path of Building).
+
+- Path of Building Community (PoE2) - calculation engine, game data
+  https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2
+  Copyright (c) Path of Building Community contributors
+- LuaJIT (runtime build shipped with Path of Building)
+  https://luajit.org  Copyright (C) 2005-2025 Mike Pall
+- lua-utf8 (luautf8)  https://github.com/starwing/luautf8  Copyright (c) Xavier Wang
+- Electron  https://www.electronjs.org  Copyright (c) Electron contributors
+  (see LICENSE.electron.txt and LICENSES.chromium.html)
+- koffi  https://koffi.dev  Copyright (c) Niels Martignène
+- uiohook-napi  https://github.com/SnosMe/uiohook-napi  Copyright (c) Alexander Drozdov
+  (libuiohook: Copyright (c) Alexander Barker)
+
+This is an unofficial fan tool. It is not affiliated with or endorsed by Grinding Gear
+Games or the Path of Building Community.

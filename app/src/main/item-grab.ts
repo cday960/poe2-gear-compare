@@ -22,7 +22,7 @@ function keycodeFor(key: string): number | undefined {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-export type HotkeyName = "compare" | "sync";
+export type HotkeyName = "compare" | "sync" | "settings";
 
 /**
  * Emits:

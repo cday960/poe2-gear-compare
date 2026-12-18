@@ -16,6 +16,10 @@ const api = {
   reloadCharacter: (): Promise<void> => ipcRenderer.invoke("character:reload"),
   onSettings: (cb: (s: Settings) => void) => ipcRenderer.on("settings", (_e, s) => cb(s)),
 
+  // settings overlay
+  onOverlay: (cb: (on: boolean) => void) => ipcRenderer.on("settings:overlay", (_e, on) => cb(on)),
+  dismissOverlay: () => ipcRenderer.send("settings:dismiss"),
+
   // app
   appInfo: (): Promise<{ version: string; packaged: boolean; canRebuild: boolean }> => ipcRenderer.invoke("app:info"),
   restart: (): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke("app:restart"),

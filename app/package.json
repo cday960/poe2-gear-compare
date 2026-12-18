@@ -9,7 +9,7 @@
     "typecheck": "tsc --noEmit",
     "sync-pob": "node ../tools/sync-pob.mjs",
     "dist": "node build.mjs && electron-builder --win dir",
-    "dist:installer": "node build.mjs && electron-builder --win nsis"
+    "release": "node ../tools/release.mjs"
   },
   "license": "MIT",
   "type": "commonjs",
@@ -29,11 +29,12 @@
     "appId": "local.poe2-gear-compare",
     "productName": "PoE2 Gear Compare",
     "directories": {
-      "output": "release",
+      "output": "release/${version}",
       "buildResources": "build"
     },
     "files": [
       "dist/**",
+      "!dist/**/*.map",
       "package.json"
     ],
     "asarUnpack": [
@@ -66,18 +67,36 @@
       }
     ],
     "win": {
-      "target": "dir",
-      "icon": "build/icon.png"
+      "target": [
+        "nsis",
+        "zip"
+      ],
+      "icon": "build/icon.png",
+      "artifactName": "PoE2-Gear-Compare-${version}-portable.${ext}"
     },
     "nsis": {
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
-      "shortcutName": "PoE2 Gear Compare"
+      "shortcutName": "PoE2 Gear Compare",
+      "artifactName": "PoE2-Gear-Compare-${version}-Setup.${ext}",
+      "createDesktopShortcut": true,
+      "runAfterFinish": true
     },
     "electronLanguages": [
       "en-US"
-    ]
+    ],
+    "extraFiles": [
+      {
+        "from": "build/THIRD_PARTY_NOTICES.txt",
+        "to": "THIRD_PARTY_NOTICES.txt"
+      },
+      {
+        "from": "build/How to use.txt",
+        "to": "How to use.txt"
+      }
+    ],
+    "publish": null
   },
   "author": "Cameron Day"
 }

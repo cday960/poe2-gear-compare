@@ -87,6 +87,8 @@ export interface Settings {
   hotkey: Hotkey;
   /** Re-sync the character from PoB2's latest import. */
   syncHotkey: Hotkey;
+  /** Show/hide the Settings window as an overlay above the game. */
+  settingsHotkey: Hotkey;
   /** Skill labels to show DPS for. Empty = pick the top skills automatically. */
   selectedSkills: string[];
   /** Path to the file PoB2 writes after each character import. */

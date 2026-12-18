@@ -51,3 +51,7 @@ input[type="number"] {
 .skills label.sub { padding-left: 14px; color: #bdb5a8; }
 .build-err { white-space: pre-wrap; font-size: 11px; color: #e08a7a; background: #1d1714; padding: 8px; border-radius: 4px; max-height: 160px; overflow: auto; margin: 8px 0 0; }
 .hk-name { min-width: 110px; }
+.overlay-bar { position: sticky; top: 0; z-index: 5; display: flex; gap: 10px; align-items: center; padding: 8px 14px; background: #2a2116; border-bottom: 1px solid #6b5326; color: #e8c477; font-size: 13px; }
+.overlay-bar[hidden] { display: none; }
+.overlay-bar .muted { flex: 1; }
+.overlay-bar b { color: #e8c477; font-weight: 600; }

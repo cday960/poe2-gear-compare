@@ -161,10 +161,11 @@ function renderPosition(): void {
   $<HTMLButtonElement>("pos-reset").disabled = !p;
 }
 
-type HotkeyField = "hotkey" | "syncHotkey";
+type HotkeyField = "hotkey" | "syncHotkey" | "settingsHotkey";
 const HOTKEY_ROWS: Array<[HotkeyField, string]> = [
   ["hotkey", "hk"],
   ["syncHotkey", "sk"],
+  ["settingsHotkey", "ov"],
 ];
 const labelOf = (h: Settings["hotkey"]) =>
   [h.ctrl && "Ctrl", h.shift && "Shift", h.alt && "Alt", h.key.toUpperCase()].filter(Boolean).join("+");
@@ -177,11 +178,11 @@ function renderHotkey(): void {
     $<HTMLInputElement>(`${p}-alt`).checked = h.alt;
     $<HTMLSelectElement>(`${p}-key`).value = h.key.toUpperCase();
     const label = labelOf(h);
-    const other = settings[field === "hotkey" ? "syncHotkey" : "hotkey"];
+    const clash = HOTKEY_ROWS.some(([f]) => f !== field && labelOf(settings[f]) === label);
     $(`${p}-warn`).textContent = RESERVED.has(label)
       ? `${label} is already used by the game`
-      : label === labelOf(other)
-        ? "same as the other hotkey"
+      : clash
+        ? "same as another hotkey"
         : "";
   }
 }
@@ -221,6 +222,7 @@ async function init(): Promise<void> {
 
   $("reload").addEventListener("click", () => window.api.reloadCharacter());
   void initRestart();
+  initOverlay();
 
   const penSel = $<HTMLSelectElement>("pen-select");
   for (const [v, label] of PENALTIES) penSel.append(new Option(label, String(v)));
@@ -302,6 +304,22 @@ async function initRestart(): Promise<void> {
       err.hidden = false;
       btn.disabled = false;
       btn.textContent = info.canRebuild ? "Rebuild & restart" : "Restart";
+    }
+  });
+}
+
+function initOverlay(): void {
+  const bar = $("overlay-bar");
+  window.api.onOverlay((on) => {
+    bar.hidden = !on;
+    $("overlay-key").textContent = `Esc / ${labelOf(settings.settingsHotkey)}`;
+    if (on) window.scrollTo(0, 0);
+  });
+  $("overlay-close").addEventListener("click", () => window.api.dismissOverlay());
+  document.addEventListener("keydown", (e) => {
+    // Esc in a text field or open dropdown belongs to that control first.
+    if (e.key === "Escape" && !bar.hidden && !(e.target instanceof HTMLInputElement && e.target.type !== "checkbox")) {
+      window.api.dismissOverlay();
     }
   });
 }
