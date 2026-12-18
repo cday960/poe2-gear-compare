@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'">
+  <title>PoE2 Gear Compare – Settings</title>
+  <link rel="stylesheet" href="settings.css">
+</head>
+<body>
+  <main>
+    <section>
+      <h2>Character</h2>
+      <div id="status" class="status"></div>
+      <div class="row">
+        <button id="reload">Reload from PoB2</button>
+        <span class="muted">Updates automatically whenever you import in Path of Building 2.</span>
+      </div>
+    </section>
+
+    <section>
+      <h2>Resistances</h2>
+      <div id="resists" class="resists"></div>
+      <p class="muted">These should match your in-game character sheet. If they don't, your character is probably still in the campaign: calibrate below.</p>
+      <div class="row">
+        <span>Resistance penalty</span>
+        <select id="pen-select"></select>
+        <input type="number" id="pen-custom" class="num" step="1" max="0" min="-100">
+      </div>
+      <div class="row">
+        <span>Calibrate: in-game fire resistance (number in brackets)</span>
+        <input type="number" id="cal-fire" class="num" step="1">
+        <button id="cal-go">Calibrate</button>
+      </div>
+      <div id="cal-msg" class="muted"></div>
+    </section>
+
+    <section>
+      <h2>Skills to compare</h2>
+      <p class="muted">Pick the skills whose DPS change you want to see. None picked = your top 3 by DPS.</p>
+      <div id="skills" class="skills"></div>
+    </section>
+
+    <section>
+      <h2>Hotkey</h2>
+      <div class="row">
+        <label><input type="checkbox" id="hk-ctrl"> Ctrl</label>
+        <label><input type="checkbox" id="hk-shift"> Shift</label>
+        <label><input type="checkbox" id="hk-alt"> Alt</label>
+        <span>+</span>
+        <select id="hk-key"></select>
+        <span id="hk-warn" class="warn"></span>
+      </div>
+    </section>
+
+    <section>
+      <h2>Options</h2>
+      <label class="block"><input type="checkbox" id="opt-focus"> Only react while Path of Exile 2 is the active window</label>
+      <label class="block"><input type="checkbox" id="opt-restore"> Restore my clipboard after grabbing an item</label>
+      <div class="row">
+        <span>Popup position: <span id="pos-text"></span></span>
+        <button id="pos-reset">Reset to automatic</button>
+      </div>
+      <p class="muted">Hold Ctrl while the popup is open to drag it; it reopens wherever you leave it.</p>
+      <label class="block">PoB2 import file
+        <input type="text" id="opt-cache" spellcheck="false">
+      </label>
+    </section>
+  </main>
+  <script src="settings.js"></script>
+</body>
+</html>

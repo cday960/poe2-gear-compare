@@ -1,0 +1,18 @@
+Item Class: Helmets
+Rarity: Rare
+Grim Crown
+Vermeil Circlet
+--------
+Energy Shield: 112 (augmented)
+--------
+Requirements:
+Level: 48
+Int: 64
+--------
+Item Level: 78
+--------
+45% increased Energy Shield
++120 to maximum Life
++40% to Cold Resistance
++30% to Fire Resistance
++25% to Lightning Resistance

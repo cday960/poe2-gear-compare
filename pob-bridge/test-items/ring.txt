@@ -1,0 +1,17 @@
+Item Class: Rings
+Rarity: Rare
+Storm Loop
+Amethyst Ring
+--------
+Requirements:
+Level: 40
+--------
+Item Level: 80
+--------
++12% to Chaos Resistance (implicit)
+--------
++65 to maximum Life
++30 to Intelligence
++38% to Fire Resistance
++35% to Cold Resistance
+Adds 5 to 60 Lightning Damage to Attacks

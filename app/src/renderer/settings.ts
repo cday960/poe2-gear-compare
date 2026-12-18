@@ -1,0 +1,248 @@
+import type { Api } from "../preload/preload";
+import type { AppState, Settings } from "../shared/types";
+
+declare global {
+  interface Window { api: Api }
+}
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const nf = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
+
+let settings: Settings;
+let state: AppState;
+
+// Keys we can listen for: letters, digits, F-keys.
+const KEYS = [
+  ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ".split(""),
+  ..."0123456789".split(""),
+  ...Array.from({ length: 12 }, (_, i) => `F${i + 1}`),
+];
+// Combos the game (or Windows) already uses; warn rather than forbid.
+const RESERVED = new Set(["Ctrl+C", "Ctrl+V", "Ctrl+A", "Ctrl+F", "Alt+F4", "Ctrl+Alt+C"]);
+
+function row(label: string, value: string | Node): Node[] {
+  const k = document.createElement("div");
+  k.className = "k";
+  k.textContent = label;
+  const v = document.createElement("div");
+  v.append(value);
+  return [k, v];
+}
+
+function renderStatus(): void {
+  const box = $("status");
+  box.replaceChildren();
+
+  const bridge = document.createElement("span");
+  const dot = document.createElement("span");
+  const map: Record<string, [string, string]> = {
+    starting: ["busy", "Starting Path of Building…"],
+    loading: ["busy", "Loading character…"],
+    ready: ["ok", "Ready"],
+    error: ["bad", state.bridgeError ?? "Error"],
+    stopped: ["bad", "Stopped"],
+  };
+  const [cls, text] = map[state.bridge] ?? ["bad", state.bridge];
+  dot.className = `dot ${cls}`;
+  bridge.append(dot, text);
+  box.append(...row("PoB engine", bridge));
+
+  if (state.character) {
+    const c = state.character;
+    box.append(...row("Character", `${c.name} · level ${c.level} ${c.class}`));
+    box.append(...row("League", c.league));
+    if (state.characterLoadedAt) box.append(...row("Loaded", new Date(state.characterLoadedAt).toLocaleTimeString()));
+  }
+  if (state.characterError) {
+    const e = document.createElement("span");
+    e.className = "warn";
+    e.textContent = state.characterError;
+    box.append(...row("Problem", e));
+  }
+}
+
+function renderSkills(): void {
+  const box = $("skills");
+  box.replaceChildren();
+  if (!state.skills.length) {
+    box.textContent = "Load a character to see its skills.";
+    return;
+  }
+  const selected = new Set(settings.selectedSkills);
+  for (const s of state.skills) {
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = selected.has(s.label);
+    cb.addEventListener("change", async () => {
+      const next = new Set(settings.selectedSkills);
+      cb.checked ? next.add(s.label) : next.delete(s.label);
+      settings = await window.api.updateSettings({ selectedSkills: [...next] });
+    });
+    const name = document.createElement("label");
+    name.textContent = s.label;
+    name.addEventListener("click", () => cb.click());
+    if (s.isMain) {
+      const tag = document.createElement("span");
+      tag.className = "main-tag";
+      tag.textContent = "PoB main";
+      name.append(tag);
+    }
+    const dps = document.createElement("div");
+    dps.className = "dps";
+    dps.textContent = s.dps > 0 ? `${nf.format(s.dps)} DPS` : "–";
+    box.append(cb, name, dps);
+  }
+}
+
+const PENALTIES: Array<[number, string]> = [
+  [-60, "Endgame (−60%)"],
+  [0, "Act 1 (0%)"],
+  [-10, "Act 2 (−10%)"],
+  [-20, "Act 3 (−20%)"],
+  [-30, "Act 4 (−30%)"],
+  [-40, "Act 5 (−40%)"],
+  [-50, "Act 6 (−50%)"],
+];
+
+function renderResists(): void {
+  const box = $("resists");
+  box.replaceChildren();
+  const d = state.defence;
+  if (!d) {
+    box.textContent = "Load a character to see its resistances.";
+    return;
+  }
+  for (const el of ["fire", "cold", "lightning", "chaos"] as const) {
+    const r = d.resists[el];
+    const cell = document.createElement("div");
+    const name = document.createElement("div");
+    name.className = "el";
+    name.textContent = el[0].toUpperCase() + el.slice(1);
+    const v = document.createElement("span");
+    v.className = `v res-${el}`;
+    v.textContent = `${Math.round(r.value)}%`;
+    const t = document.createElement("span");
+    t.className = "t";
+    t.textContent = `(${Math.round(r.total)}%)`;
+    cell.append(name, v, t);
+    box.append(cell);
+  }
+}
+
+function renderPenalty(): void {
+  const sel = $<HTMLSelectElement>("pen-select");
+  const custom = $<HTMLInputElement>("pen-custom");
+  const p = settings.resistancePenalty;
+  const preset = PENALTIES.some(([v]) => v === p);
+  sel.value = preset ? String(p) : "custom";
+  custom.style.display = preset ? "none" : "";
+  custom.value = String(p);
+}
+
+function renderPosition(): void {
+  const p = settings.popupPosition;
+  $("pos-text").textContent = p ? `custom (${p.x}, ${p.y})` : "automatic (opposite side from the cursor)";
+  $<HTMLButtonElement>("pos-reset").disabled = !p;
+}
+
+function renderHotkey(): void {
+  const h = settings.hotkey;
+  $<HTMLInputElement>("hk-ctrl").checked = h.ctrl;
+  $<HTMLInputElement>("hk-shift").checked = h.shift;
+  $<HTMLInputElement>("hk-alt").checked = h.alt;
+  $<HTMLSelectElement>("hk-key").value = h.key.toUpperCase();
+  const label = [h.ctrl && "Ctrl", h.shift && "Shift", h.alt && "Alt", h.key.toUpperCase()].filter(Boolean).join("+");
+  $("hk-warn").textContent = RESERVED.has(label) ? `${label} is already used by the game` : "";
+}
+
+async function saveHotkey(): Promise<void> {
+  settings = await window.api.updateSettings({
+    hotkey: {
+      key: $<HTMLSelectElement>("hk-key").value,
+      ctrl: $<HTMLInputElement>("hk-ctrl").checked,
+      shift: $<HTMLInputElement>("hk-shift").checked,
+      alt: $<HTMLInputElement>("hk-alt").checked,
+    },
+  });
+  renderHotkey();
+}
+
+async function init(): Promise<void> {
+  [settings, state] = await Promise.all([window.api.getSettings(), window.api.getState()]);
+
+  const sel = $<HTMLSelectElement>("hk-key");
+  for (const k of KEYS) sel.append(new Option(k, k));
+  for (const id of ["hk-ctrl", "hk-shift", "hk-alt", "hk-key"]) $(id).addEventListener("change", saveHotkey);
+
+  const focus = $<HTMLInputElement>("opt-focus");
+  const restore = $<HTMLInputElement>("opt-restore");
+  const cache = $<HTMLInputElement>("opt-cache");
+  focus.checked = settings.requireGameFocus;
+  restore.checked = settings.restoreClipboard;
+  cache.value = settings.pobCachePath;
+  focus.addEventListener("change", async () => (settings = await window.api.updateSettings({ requireGameFocus: focus.checked })));
+  restore.addEventListener("change", async () => (settings = await window.api.updateSettings({ restoreClipboard: restore.checked })));
+  cache.addEventListener("change", async () => (settings = await window.api.updateSettings({ pobCachePath: cache.value.trim() })));
+
+  $("reload").addEventListener("click", () => window.api.reloadCharacter());
+
+  const penSel = $<HTMLSelectElement>("pen-select");
+  for (const [v, label] of PENALTIES) penSel.append(new Option(label, String(v)));
+  penSel.append(new Option("Custom…", "custom"));
+  const setPenalty = async (v: number) => {
+    settings = await window.api.updateSettings({ resistancePenalty: Math.max(-100, Math.min(0, Math.round(v))) });
+    renderPenalty();
+  };
+  penSel.addEventListener("change", () => {
+    if (penSel.value === "custom") {
+      $<HTMLInputElement>("pen-custom").style.display = "";
+      $<HTMLInputElement>("pen-custom").focus();
+    } else void setPenalty(Number(penSel.value));
+  });
+  $<HTMLInputElement>("pen-custom").addEventListener("change", (e) => {
+    const v = Number((e.target as HTMLInputElement).value);
+    if (Number.isFinite(v)) void setPenalty(v);
+  });
+  $("cal-go").addEventListener("click", async () => {
+    const msg = $("cal-msg");
+    const typed = Number($<HTMLInputElement>("cal-fire").value);
+    const d = state.defence;
+    if (!d || $<HTMLInputElement>("cal-fire").value === "" || !Number.isFinite(typed)) {
+      msg.textContent = "Load a character and type the bracketed fire resistance from your character sheet.";
+      return;
+    }
+    // Penalty applies 1:1 to the uncapped total, so the difference is exactly what to add.
+    const next = settings.resistancePenalty + (typed - d.resists.fire.total);
+    if (next > 0 || next < -100) {
+      msg.textContent = `That would need a penalty of ${next}%, which doesn't look right. Is the character up to date in PoB2?`;
+      return;
+    }
+    await setPenalty(next);
+    msg.textContent = `Penalty set to ${Math.round(next)}%. Remember to switch back to Endgame once you finish the campaign.`;
+  });
+  $("pos-reset").addEventListener("click", async () => {
+    settings = await window.api.updateSettings({ popupPosition: null });
+    renderPosition();
+  });
+  window.api.onSettings((s) => {
+    settings = s;
+    renderPosition();
+    renderPenalty();
+  });
+
+  window.api.onState((s) => {
+    state = s;
+    renderStatus();
+    renderSkills();
+    renderResists();
+  });
+
+  renderStatus();
+  renderSkills();
+  renderHotkey();
+  renderPosition();
+  renderResists();
+  renderPenalty();
+}
+
+void init();

@@ -1,0 +1,109 @@
+// Types shared by the main process, preload and renderers.
+// Bridge types mirror the JSON produced by pob-bridge/bridge.lua.
+
+export interface SkillInfo {
+  index: number;
+  label: string;
+  enabled: boolean;
+  isMain: boolean;
+  dps: number;
+}
+
+export interface CharacterInfo {
+  name: string;
+  class: string;
+  level: number;
+  league: string;
+}
+
+export interface ResistValue {
+  /** Capped value (what applies). */
+  value: number;
+  /** Uncapped total (the number in brackets on the character sheet). */
+  total: number;
+}
+
+export interface DefenceInfo {
+  resists: { fire: ResistValue; cold: ResistValue; lightning: ResistValue; chaos: ResistValue };
+  /** Elemental resistance penalty used in calculations. */
+  penalty: number;
+}
+
+/** PoB config values the overlay controls. */
+export interface PobConfig {
+  resistancePenalty: number;
+}
+
+export interface StatDelta {
+  key: string;
+  label: string;
+  before: number;
+  after: number;
+}
+
+export interface SkillDelta {
+  index: number;
+  label: string;
+  before: number;
+  after: number;
+}
+
+export interface PobLine {
+  text: string;
+  positive: boolean;
+}
+
+export interface SlotCompare {
+  slot: string;
+  label: string;
+  replacing?: { name: string; rarity: string };
+  core: StatDelta[];
+  skills: SkillDelta[];
+  pobLines: PobLine[];
+}
+
+export interface CompareResult {
+  item: { name: string; base: string; rarity: string; type: string };
+  slots: SlotCompare[];
+  ms?: number;
+}
+
+export interface Hotkey {
+  key: string; // single letter or digit, e.g. "G"
+  ctrl: boolean;
+  shift: boolean;
+  alt: boolean;
+}
+
+export interface Settings {
+  hotkey: Hotkey;
+  /** Skill labels to show DPS for. Empty = pick the top skills automatically. */
+  selectedSkills: string[];
+  /** Path to the file PoB2 writes after each character import. */
+  pobCachePath: string;
+  /** Only react to the hotkey while Path of Exile 2 is the focused window. */
+  requireGameFocus: boolean;
+  /** Put the previous clipboard text back after grabbing an item. */
+  restoreClipboard: boolean;
+  /** Where the user dragged the popup (top-left, screen DIP). null = automatic placement. */
+  popupPosition: { x: number; y: number } | null;
+  /** Elemental resistance penalty: -60 endgame; campaign characters can calibrate. */
+  resistancePenalty: number;
+}
+
+export type BridgeStatus = "starting" | "ready" | "loading" | "error" | "stopped";
+
+export interface AppState {
+  bridge: BridgeStatus;
+  bridgeError?: string;
+  character?: CharacterInfo;
+  characterLoadedAt?: number;
+  characterError?: string;
+  skills: SkillInfo[];
+  defence?: DefenceInfo;
+}
+
+/** What the popup renderer is asked to show. */
+export type PopupPayload =
+  | { kind: "result"; result: CompareResult; detailed: boolean; selectedSkills: string[] }
+  | { kind: "message"; title: string; text: string; tone: "info" | "error" };

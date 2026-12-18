@@ -1,0 +1,50 @@
+# ---------------------------------------------------------------------------
+# Dependencies & build output (recreated by `npm install` / `npm run build`)
+# ---------------------------------------------------------------------------
+node_modules/
+app/dist/
+out/
+release/
+*.tsbuildinfo
+
+# ---------------------------------------------------------------------------
+# Path of Building copy + runtime (recreated by `npm run sync-pob` from your
+# local PoB2 install). Large (~450 MB) and third-party binaries.
+# ---------------------------------------------------------------------------
+vendor/
+
+# ---------------------------------------------------------------------------
+# Private / personal data
+# Character exports contain account-linked data (character, league, gear).
+# ---------------------------------------------------------------------------
+poe_api_response.json
+last-character.json
+*character*.json
+settings.json
+.env
+.env.*
+*.pem
+*.key
+.claude/settings.local.json
+
+# ---------------------------------------------------------------------------
+# Logs & scratch
+# ---------------------------------------------------------------------------
+*.log
+*.log.old
+npm-debug.log*
+*.tmp
+scratch/
+
+# ---------------------------------------------------------------------------
+# OS & editor clutter
+# ---------------------------------------------------------------------------
+Thumbs.db
+ehthumbs.db
+desktop.ini
+$RECYCLE.BIN/
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp

@@ -1,0 +1,25 @@
+{
+  "name": "poe2-gear-compare",
+  "version": "0.1.0",
+  "description": "PoE2 overlay: compare hovered gear against your equipped items using Path of Building 2",
+  "main": "dist/main/index.js",
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "node build.mjs && electron .",
+    "typecheck": "tsc --noEmit",
+    "sync-pob": "node ../tools/sync-pob.mjs"
+  },
+  "license": "MIT",
+  "type": "commonjs",
+  "dependencies": {
+    "koffi": "^3.5.1",
+    "uiohook-napi": "^1.5.5"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "electron": "^45.8.1",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.1.2"
+  },
+  "private": true
+}
