@@ -44,13 +44,15 @@ function broadcastState(): void {
 }
 
 /** Socket-group indices to compute DPS for, from the skill labels the user picked. */
-function selectedSkillIndices(skills: SkillInfo[], wanted: string[]): number[] {
+function selectedSkillKeys(skills: SkillInfo[], wanted: string[]): string[] {
   if (wanted.length) {
     const set = new Set(wanted);
-    const picked = skills.filter((s) => set.has(s.label)).map((s) => s.index);
-    if (picked.length) return picked;
+    // Match by entry label; a label saved before stat sets existed ("Firebolt") still
+    // matches its group's default entry.
+    const picked = skills.filter((s) => set.has(s.label) || (s.isDefault && set.has(s.groupLabel))).map((s) => s.key);
+    if (picked.length) return [...new Set(picked)];
   }
-  return [...skills].filter((s) => s.dps > 0).sort((a, b) => b.dps - a.dps).slice(0, 3).map((s) => s.index);
+  return [...skills].filter((s) => s.dps > 0).sort((a, b) => b.dps - a.dps).slice(0, 3).map((s) => s.key);
 }
 
 // ---------------------------------------------------------------------------
@@ -69,9 +71,9 @@ async function compareAndShow(itemText: string): Promise<void> {
   const detailed = !!last && last.itemText === itemText && popup.visible && !last.detailed;
   try {
     const s = settings.get();
-    const result = await bridge.compare(itemText, selectedSkillIndices(character.current.skills, s.selectedSkills));
+    const result = await bridge.compare(itemText, selectedSkillKeys(character.current.skills, s.selectedSkills));
     last = { itemText, detailed };
-    log("compare: ok", result.item.name, `${result.ms}ms`, result.slots.map((x) => x.slot));
+    log("compare: ok", result.item.name, `${result.ms}ms`, result.slots.map((x) => x.slot), "skills:", result.slots[0]?.skills.map((k) => k.label) ?? []);
     popup.show({ kind: "result", result, detailed, selectedSkills: s.selectedSkills });
   } catch (err) {
     log("compare: failed", (err as Error).message);

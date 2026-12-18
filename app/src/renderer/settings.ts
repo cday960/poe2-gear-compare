@@ -69,17 +69,32 @@ function renderSkills(): void {
     return;
   }
   const selected = new Set(settings.selectedSkills);
+  // A group name saved before stat sets were listed ("Firebolt") ticks that group's default entry.
+  const isTicked = (s: (typeof state.skills)[number]) =>
+    selected.has(s.label) || (s.isDefault && s.label !== s.groupLabel && selected.has(s.groupLabel));
+
+  let prevGroup = -1;
   for (const s of state.skills) {
     const cb = document.createElement("input");
     cb.type = "checkbox";
-    cb.checked = selected.has(s.label);
+    cb.checked = isTicked(s);
     cb.addEventListener("change", async () => {
       const next = new Set(settings.selectedSkills);
+      // Turn an old group-name tick into an explicit tick on its default entry first.
+      if (s.label !== s.groupLabel && next.has(s.groupLabel)) {
+        next.delete(s.groupLabel);
+        const def = state.skills.find((x) => x.index === s.index && x.isDefault);
+        if (def) next.add(def.label);
+      }
       cb.checked ? next.add(s.label) : next.delete(s.label);
       settings = await window.api.updateSettings({ selectedSkills: [...next] });
+      renderSkills();
     });
     const name = document.createElement("label");
     name.textContent = s.label;
+    // Further entries of the same skill group (other stat sets / granted skills) are indented.
+    if (s.index === prevGroup) name.className = "sub";
+    prevGroup = s.index;
     name.addEventListener("click", () => cb.click());
     if (s.isMain) {
       const tag = document.createElement("span");

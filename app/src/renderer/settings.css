@@ -48,3 +48,4 @@ input.num { width: 70px; }
 input[type="number"] {
   background: #0f0d0b; color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 4px 6px; font: inherit;
 }
+.skills label.sub { padding-left: 14px; color: #bdb5a8; }

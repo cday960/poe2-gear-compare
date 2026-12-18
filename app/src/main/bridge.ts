@@ -92,7 +92,7 @@ export class PobBridge extends EventEmitter {
     return this.call("config", { config });
   }
 
-  async compare(itemText: string, skills: number[]): Promise<CompareResult> {
+  async compare(itemText: string, skills: string[]): Promise<CompareResult> {
     await this.whenReady();
     return this.call("compare", { itemText, skills });
   }

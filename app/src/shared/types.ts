@@ -2,8 +2,15 @@
 // Bridge types mirror the JSON produced by pob-bridge/bridge.lua.
 
 export interface SkillInfo {
+  /** "group:skill:statSet" — one entry per active skill and stat set (e.g. "Vs Frozen"). */
+  key: string;
+  /** Socket group index. */
   index: number;
   label: string;
+  /** Label of the whole skill group (what older settings stored). */
+  groupLabel: string;
+  /** PoB's own current selection for this group (main skill + stat set). */
+  isDefault: boolean;
   enabled: boolean;
   isMain: boolean;
   dps: number;
@@ -42,6 +49,7 @@ export interface StatDelta {
 }
 
 export interface SkillDelta {
+  key: string;
   index: number;
   label: string;
   before: number;

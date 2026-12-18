@@ -135,14 +135,107 @@ local function refreshCalculator()
 	skillBase = {}
 end
 
--- Base output for one socket group; cached until the build changes.
-local function baseForSkill(index)
-	if not skillBase[index] then
-		local savedMain = build.mainSocketGroup
-		skillBase[index] = calcFunc({ mainSocketGroup = index })
-		build.mainSocketGroup = savedMain
+-- ---------------------------------------------------------------------------
+-- Trackable skill entries: every active skill in a group, times each of its stat sets
+-- (e.g. Fragmentation Rounds "Projectile" vs "Vs Frozen"). Key: "group:skill:statSet".
+-- ---------------------------------------------------------------------------
+local function entryKey(i, j, k) return i .. ":" .. j .. ":" .. k end
+
+local function parseKey(key)
+	if type(key) == "number" then return key end -- legacy: whole group, default selection
+	local i, j, k = tostring(key):match("^(%d+):(%d+):(%d+)$")
+	return tonumber(i), tonumber(j), tonumber(k)
+end
+
+local function statSetsOf(activeSkill)
+	local ge = activeSkill.activeEffect.grantedEffect
+	return ge.statSets or { { label = ge.name } }
+end
+
+local function selectedStatSet(activeSkill)
+	local ae = activeSkill.activeEffect
+	local sel = ae.srcInstance and ae.srcInstance.statSet
+	return (sel and sel[ae.grantedEffect.id]) or (ae.statSet and ae.statSet.index) or 1
+end
+
+-- Run fn with group i's main active skill set to j and that skill's stat set set to k,
+-- restoring PoB's own selection afterwards. j/k nil = keep PoB's selection.
+local function withEntry(i, j, k, fn)
+	local group = socketGroups()[i]
+	local savedMain, savedGroupMain = group.mainActiveSkill, build.mainSocketGroup
+	local inst, savedSet
+	if j then
+		local as = group.displaySkillList[j]
+		group.mainActiveSkill = j
+		if k and as then
+			inst = as.activeEffect.srcInstance
+			if inst then
+				savedSet = inst.statSet
+				local copy = {}
+				for kk, vv in pairs(savedSet or {}) do copy[kk] = vv end
+				copy[as.activeEffect.grantedEffect.id] = k
+				inst.statSet = copy
+			end
+		end
 	end
-	return skillBase[index]
+	local ok, result = pcall(fn)
+	group.mainActiveSkill = savedMain
+	build.mainSocketGroup = savedGroupMain
+	if inst then inst.statSet = savedSet end
+	if not ok then error(result, 0) end
+	return result
+end
+
+local function calcEntry(key, override)
+	local i, j, k = parseKey(key)
+	local o = override or {}
+	o.mainSocketGroup = i
+	return withEntry(i, j, k, function() return calcFunc(o) end)
+end
+
+-- Base output for one entry; cached until the build changes.
+local function baseForEntry(key)
+	if not skillBase[key] then skillBase[key] = calcEntry(key) end
+	return skillBase[key]
+end
+
+-- All entries, in skill-tab order.
+local function listEntries()
+	local list = {}
+	for i, group in ipairs(socketGroups()) do
+		if hasActiveSkill(group) then
+			local gLabel = groupLabel(group, i)
+			local multiSkill = #group.displaySkillList > 1
+			for j, as in ipairs(group.displaySkillList) do
+				local sets = statSetsOf(as)
+				local isMainSkill = (j == (group.mainActiveSkill or 1))
+				for k, ss in ipairs(sets) do
+					local name = as.activeEffect.grantedEffect.name
+					-- A skill granted inside another skill's group (Cast on Critical → Thunderstorm,
+					-- Entangle → Accelerated Growth) is named after its parent, so labels stay unique.
+					if multiSkill and j > 1 then
+						name = name .. " (" .. group.displaySkillList[1].activeEffect.grantedEffect.name .. ")"
+					end
+					local label
+					if not multiSkill and #sets == 1 then
+						label = gLabel -- unchanged name for simple skills
+					elseif #sets > 1 then
+						label = name .. ": " .. tostring(ss.label or ("set " .. k))
+					else
+						label = name
+					end
+					list[#list + 1] = {
+						key = entryKey(i, j, k),
+						label = label,
+						groupLabel = gLabel,
+						isDefault = isMainSkill and k == selectedStatSet(as),
+						i = i,
+					}
+				end
+			end
+		end
+	end
+	return list
 end
 
 -- A tooltip stand-in that records the lines PoB would draw.
@@ -234,16 +327,18 @@ end
 function commands.skills()
 	if not loaded then error("no character loaded") end
 	local list = {}
-	for i, group in ipairs(socketGroups()) do
-		if hasActiveSkill(group) then
-			list[#list + 1] = {
-				index = i,
-				label = groupLabel(group, i),
-				enabled = group.enabled ~= false,
-				isMain = (i == build.mainSocketGroup),
-				dps = skillDPS(baseForSkill(i)),
-			}
-		end
+	for _, e in ipairs(listEntries()) do
+		local group = socketGroups()[e.i]
+		list[#list + 1] = {
+			key = e.key,
+			index = e.i,
+			label = e.label,
+			groupLabel = e.groupLabel,
+			isDefault = e.isDefault,
+			enabled = group.enabled ~= false,
+			isMain = (e.i == build.mainSocketGroup) and e.isDefault,
+			dps = skillDPS(baseForEntry(e.key)),
+		}
 	end
 	return { skills = list }
 end
@@ -259,8 +354,10 @@ function commands.compare(req)
 	local item = itemsTab.displayItem
 	if not item or not item.base then error("PoB could not parse this item") end
 
-	local skillIdx = req.skills
-	if type(skillIdx) ~= "table" or #skillIdx == 0 then skillIdx = { build.mainSocketGroup } end
+	local wanted = req.skills
+	if type(wanted) ~= "table" or #wanted == 0 then wanted = { build.mainSocketGroup } end
+	local labels = {}
+	for _, e in ipairs(listEntries()) do labels[e.key] = e.label end
 
 	itemsTab:UpdateSockets()
 	local weaponSet = build.calcsTab.mainEnv and build.calcsTab.mainEnv.weaponSet or itemsTab.activeItemSet.weaponSet
@@ -280,14 +377,16 @@ function commands.compare(req)
 			end
 
 			local skills = {}
-			for _, idx in ipairs(skillIdx) do
-				local group = socketGroups()[idx]
+			for _, key in ipairs(wanted) do
+				local i = parseKey(key)
+				local group = i and socketGroups()[i]
 				if group and hasActiveSkill(group) then
-					local out = calcFunc({ repSlotName = slotName, repItem = item, mainSocketGroup = idx })
+					local out = calcEntry(key, { repSlotName = slotName, repItem = item })
 					skills[#skills + 1] = {
-						index = idx,
-						label = groupLabel(group, idx),
-						before = skillDPS(baseForSkill(idx)),
+						key = tostring(key),
+						index = i,
+						label = labels[key] or groupLabel(group, i),
+						before = skillDPS(baseForEntry(key)),
 						after = skillDPS(out),
 					}
 				end
