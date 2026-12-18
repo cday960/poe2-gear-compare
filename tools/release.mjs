@@ -9,9 +9,10 @@
 // Bump "version" in app/package.json first for a new release.
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { tmpdir } from "node:os";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const appDir = join(root, "app");
@@ -38,27 +39,52 @@ if (git("tag", "--list", tag) && git("rev-list", "-n", "1", tag) !== git("rev-pa
   fail(`Tag ${tag} already exists on another commit. Bump "version" in app/package.json.`);
 }
 
-// 2. Build --------------------------------------------------------------------------
+// 2. Build -------------------------------------------------------------------------
+// electron-builder writes into a staging folder in %TEMP%: inside the project, freshly
+// extracted exe files get locked (indexing/antivirus/Explorer) while electron-builder is
+// still editing them (EBUSY). The finished files are then moved into release/<version>/.
 console.log(`Building PoE2 Gear Compare ${version} → ${outDir}`);
-rmSync(outDir, { recursive: true, force: true });
-// Run both with this same Node, no shell needed.
+const staging = join(tmpdir(), `poe2-gear-compare-build-${Date.now()}`);
 const run = (script, args = []) => {
   const r = spawnSync(process.execPath, [script, ...args], { cwd: appDir, stdio: "inherit" });
   if (r.status !== 0) fail(`${script} ${args.join(" ")} failed`);
 };
 run("build.mjs");
-run(join(appDir, "node_modules", "electron-builder", "cli.js"), ["--win", "nsis", "zip"]);
+run(join(appDir, "node_modules", "electron-builder", "cli.js"), [
+  "--win", "nsis", "zip", `-c.directories.output=${staging}`,
+]);
 
-// 3. Tidy: keep only what gets uploaded (plus win-unpacked for a quick local test) ---
+// 3. Move the results into release/<version>/ ------------------------------------
 const setup = `PoE2-Gear-Compare-${version}-Setup.exe`;
 const portable = `PoE2-Gear-Compare-${version}-portable.zip`;
-for (const f of [setup, portable]) if (!existsSync(join(outDir, f))) fail(`expected ${f} was not built`);
-for (const f of readdirSync(outDir)) {
-  // auto-update metadata and builder debug files: not used, not uploaded
-  if (/\.blockmap$|^latest\.yml$|^builder-(debug|effective-config)\.ya?ml$|^\.icon-ico$/.test(f)) {
-    rmSync(join(outDir, f), { recursive: true, force: true });
+for (const f of [setup, portable]) if (!existsSync(join(staging, f))) fail(`expected ${f} was not built`);
+const tryRm = (p) => {
+  try {
+    rmSync(p, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
+    return true;
+  } catch {
+    return false;
   }
+};
+mkdirSync(outDir, { recursive: true });
+for (const f of [setup, portable, "SHA256SUMS.txt", "RELEASE_NOTES.md"]) tryRm(join(outDir, f));
+const move = (from, to) => {
+  try {
+    renameSync(from, to);
+  } catch {
+    copyFileSync(from, to); // different drive
+    rmSync(from, { force: true });
+  }
+};
+move(join(staging, setup), join(outDir, setup));
+move(join(staging, portable), join(outDir, portable));
+// The unpacked folder stays out of the project (test the Setup.exe or zip instead).
+tryRm(staging);
+// Leftovers from older layouts: unpacked builds, auto-update metadata, builder debug files.
+for (const f of readdirSync(outDir)) {
+  if (/\.blockmap$|^latest\.yml$|^builder-|^\.icon-ico$|^win-unpacked$/.test(f)) tryRm(join(outDir, f));
 }
+for (const d of readdirSync(join(appDir, "release"))) if (d.startsWith(".staging-") || d === ".icon-ico") tryRm(join(appDir, "release", d));
 
 // 4. Checksums + notes -----------------------------------------------------------------
 const sha = (f) => createHash("sha256").update(readFileSync(join(outDir, f))).digest("hex");
