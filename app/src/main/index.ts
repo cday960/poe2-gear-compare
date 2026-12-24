@@ -3,11 +3,13 @@ import { app, BrowserWindow, ipcMain, Menu, nativeImage, screen, Tray } from "el
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { canRebuild, restartApp } from "./restart";
-import type { AppState, Settings, SkillInfo } from "../shared/types";
+import type { AddonCompareResponse, AppState, CompareResult, Settings, SkillInfo } from "../shared/types";
+import { AddonError, AddonServer } from "./addon-server";
 import { PobBridge } from "./bridge";
 import { CharacterSource } from "./character";
 import { grabHoveredItem, hotkeyLabel, InputHooks, type HotkeyName } from "./item-grab";
 import { ago, AWAIT_IMPORT_MS, describe, openPoB2, STALE_MS } from "./pob-sync";
+import { pobUpdating, pobVersions, updatePob } from "./pob-update";
 import { Popup } from "./popup";
 import { settings } from "./settings";
 import { log, logPath } from "./log";
@@ -35,6 +37,7 @@ function appState(): AppState {
   return {
     bridge: bridge.status,
     bridgeError: bridge.lastError,
+    pob: pobVersions(settings.get().pobCachePath),
     character: character.current?.character,
     characterLoadedAt: character.current?.loadedAt,
     characterImportedAt: character.current?.importedAt,
@@ -64,6 +67,31 @@ function selectedSkillKeys(skills: SkillInfo[], wanted: string[]): string[] {
 // ---------------------------------------------------------------------------
 // Compare flow
 // ---------------------------------------------------------------------------
+/** Compare against the loaded character with the user's ticked skills (game and addon). */
+async function compareItem(itemText: string, source: string): Promise<CompareResult> {
+  if (pobUpdating()) throw new Error("Path of Building is being updated. Try again in a moment.");
+  const result = await bridge.compare(
+    itemText,
+    selectedSkillKeys(character.current?.skills ?? [], settings.get().selectedSkills),
+  );
+  log(`compare (${source}): ok`, result.item.name, `${result.ms}ms`, result.slots.map((x) => x.slot), "skills:", result.slots[0]?.skills.map((k) => k.label) ?? []);
+  return result;
+}
+
+async function compareForAddon(itemText: string): Promise<AddonCompareResponse> {
+  const cur = character.current;
+  if (!cur) {
+    throw new AddonError(409, "no-character", character.lastError ?? "Import your character in Path of Building 2 first.");
+  }
+  try {
+    return { result: await compareItem(itemText, "addon"), character: cur.character, importedAt: cur.importedAt };
+  } catch (err) {
+    log("compare (addon): failed", (err as Error).message);
+    throw new AddonError(422, "compare-failed", (err as Error).message);
+  }
+}
+const addon = new AddonServer(compareForAddon);
+
 async function compareAndShow(itemText: string): Promise<void> {
   if (!character.current) {
     popup.show({
@@ -77,9 +105,8 @@ async function compareAndShow(itemText: string): Promise<void> {
   const detailed = !!last && last.itemText === itemText && popup.visible && !last.detailed;
   try {
     const s = settings.get();
-    const result = await bridge.compare(itemText, selectedSkillKeys(character.current.skills, s.selectedSkills));
+    const result = await compareItem(itemText, "game");
     last = { itemText, detailed };
-    log("compare: ok", result.item.name, `${result.ms}ms`, result.slots.map((x) => x.slot), "skills:", result.slots[0]?.skills.map((k) => k.label) ?? []);
     popup.show({ kind: "result", result, detailed, selectedSkills: s.selectedSkills });
   } catch (err) {
     log("compare: failed", (err as Error).message);
@@ -270,6 +297,15 @@ function openSettings(normal = true): void {
       sandbox: false,
     },
   });
+  // PoB2 may have been updated since the window was last looked at. Only send a change:
+  // a needless redraw could swallow the click that focused the window.
+  let shown = JSON.stringify(appState().pob);
+  settingsWin.on("focus", () => {
+    const now = JSON.stringify(appState().pob);
+    if (now === shown) return;
+    shown = now;
+    broadcastState();
+  });
   settingsWin.loadFile(join(__dirname, "..", "renderer", "settings.html"));
   settingsWin.on("closed", () => {
     settingsWin = undefined;
@@ -338,8 +374,18 @@ ipcMain.handle("settings:get", () => settings.get());
 ipcMain.handle("settings:update", (_e, patch: Partial<Settings>) => settings.update(patch));
 ipcMain.handle("state:get", () => appState());
 ipcMain.handle("character:reload", () => character.reload(settings.get().pobCachePath));
+ipcMain.handle("pob:update", async () => {
+  const cachePath = settings.get().pobCachePath;
+  const engine = { stop: () => bridge.stopAndWait(), start: () => bridge.start() };
+  const result = await updatePob(cachePath, engine, broadcastState);
+  await character.start(cachePath); // the new engine process has no character yet
+  return result;
+});
 ipcMain.handle("app:info", () => ({ version: app.getVersion(), packaged: app.isPackaged, canRebuild: canRebuild() }));
 ipcMain.handle("app:restart", () => restartApp());
+ipcMain.handle("addon:state", () => addon.state());
+ipcMain.handle("addon:pair", () => addon.startPairing());
+ipcMain.handle("addon:unpair", () => addon.unpairAll());
 ipcMain.on("settings:dismiss", () => hideSettingsOverlay(true));
 
 async function restartFromTray(): Promise<void> {
@@ -376,6 +422,7 @@ app.whenReady().then(async () => {
     if (next.pobCachePath !== prev.pobCachePath) void character.start(next.pobCachePath);
     else if (next.resistancePenalty !== prev.resistancePenalty) void character.applyConfig();
     prev = next;
+    addon.setEnabled(next.addonEnabled);
     settingsWin?.webContents.send("settings", next);
     broadcastState();
   });
@@ -389,6 +436,10 @@ app.whenReady().then(async () => {
   hooks.on("mousedown", (button: number) => popup.onMouseDown(button));
   hooks.on("mouseup", () => popup.onMouseUp());
   hooks.on("mousemove", (p) => popup.onMouseMove(p));
+
+  addon.on("change", () => settingsWin?.webContents.send("addon", addon.state()));
+  addon.load();
+  addon.setEnabled(settings.get().addonEnabled);
 
   bridge.start();
   updateTray();
@@ -428,6 +479,7 @@ app.whenReady().then(async () => {
 
 app.on("will-quit", () => {
   hooks.stop();
+  addon.setEnabled(false);
   bridge.stop();
   character.stop();
 });

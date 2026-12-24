@@ -1,0 +1,27 @@
+{
+  "manifest_version": 3,
+  "name": "PoE2 Gear Compare",
+  "version": "0.2.0",
+  "description": "Compare Path of Exile 2 trade listings with your own build. Needs the PoE2 Gear Compare desktop app. Not affiliated with or endorsed by Grinding Gear Games.",
+  "icons": { "256": "icon.png" },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "poe2-gear-compare@cday960.github.io",
+      "strict_min_version": "142.0",
+      "data_collection_permissions": { "required": ["websiteContent"] }
+    }
+  },
+  "permissions": ["storage"],
+  "host_permissions": ["https://www.pathofexile.com/trade2*", "http://127.0.0.1/*"],
+  "content_security_policy": { "extension_pages": "default-src 'self'; connect-src http://127.0.0.1:47821" },
+  "background": { "scripts": ["app-client.js", "background.js"] },
+  "content_scripts": [
+    {
+      "matches": ["https://www.pathofexile.com/trade2*"],
+      "js": ["listing.js", "content.js"],
+      "css": ["content.css"],
+      "run_at": "document_idle"
+    }
+  ],
+  "options_ui": { "page": "options.html", "open_in_tab": true }
+}

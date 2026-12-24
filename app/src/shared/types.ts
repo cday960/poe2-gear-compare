@@ -101,13 +101,47 @@ export interface Settings {
   popupPosition: { x: number; y: number } | null;
   /** Elemental resistance penalty: -60 endgame; campaign characters can calibrate. */
   resistancePenalty: number;
+  /** Let the paired browser addon ask for comparisons (local connection). */
+  addonEnabled: boolean;
+}
+
+/** Browser addon connection, as shown in Settings. */
+export interface AddonState {
+  listening: boolean;
+  error?: string;
+  paired: number;
+  /** One-time pairing code, while one is active. */
+  code?: string;
+  codeExpiresAt?: number;
+}
+
+/** What the browser addon gets back for a listing. */
+export interface AddonCompareResponse {
+  result: CompareResult;
+  character: CharacterInfo;
+  importedAt: number;
 }
 
 export type BridgeStatus = "starting" | "ready" | "loading" | "error" | "stopped";
 
+/** The overlay's own PoB2 copy compared with the installed PoB2. */
+export interface PobVersions {
+  ours?: string;
+  installed?: string;
+  outdated: boolean;
+  /** The copy is being updated right now. */
+  updating: boolean;
+}
+
+export interface UpdateResult {
+  ok: boolean;
+  error?: string;
+}
+
 export interface AppState {
   bridge: BridgeStatus;
   bridgeError?: string;
+  pob: PobVersions;
   character?: CharacterInfo;
   characterLoadedAt?: number;
   characterImportedAt?: number;

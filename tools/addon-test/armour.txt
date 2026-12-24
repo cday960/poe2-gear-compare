@@ -1,0 +1,21 @@
+Rarity: Rare
+Grim Crown
+Vermeil Circlet
+--------
+Quality: +20%
+Energy Shield: 1112
+--------
+Sockets: S S
+--------
+Item Level: 78
+--------
++10 to Intelligence (enchant)
+--------
++24% to Fire Resistance (rune)
+--------
++120 to maximum Life (fractured)
+45% increased Energy Shield
++39 to maximum Mana
++40% to Cold Resistance (desecrated)
+--------
+Corrupted

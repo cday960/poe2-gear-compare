@@ -1,6 +1,6 @@
 // Exposes a small, typed API to the renderers. No Node access leaks into the pages.
 import { contextBridge, ipcRenderer } from "electron";
-import type { AppState, PopupPayload, Settings } from "../shared/types";
+import type { AddonState, AppState, PopupPayload, Settings, UpdateResult } from "../shared/types";
 
 const api = {
   // popup
@@ -16,9 +16,17 @@ const api = {
   reloadCharacter: (): Promise<void> => ipcRenderer.invoke("character:reload"),
   onSettings: (cb: (s: Settings) => void) => ipcRenderer.on("settings", (_e, s) => cb(s)),
 
+  updatePob: (): Promise<UpdateResult> => ipcRenderer.invoke("pob:update"),
+
   // settings overlay
   onOverlay: (cb: (on: boolean) => void) => ipcRenderer.on("settings:overlay", (_e, on) => cb(on)),
   dismissOverlay: () => ipcRenderer.send("settings:dismiss"),
+
+  // browser addon
+  addonState: (): Promise<AddonState> => ipcRenderer.invoke("addon:state"),
+  onAddon: (cb: (s: AddonState) => void) => ipcRenderer.on("addon", (_e, s) => cb(s)),
+  pairAddon: (): Promise<void> => ipcRenderer.invoke("addon:pair"),
+  unpairAddons: (): Promise<void> => ipcRenderer.invoke("addon:unpair"),
 
   // app
   appInfo: (): Promise<{ version: string; packaged: boolean; canRebuild: boolean }> => ipcRenderer.invoke("app:info"),

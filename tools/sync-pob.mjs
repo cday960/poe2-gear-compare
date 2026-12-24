@@ -5,6 +5,10 @@
 //   node tools/sync-pob.mjs --force    sync even if the versions match
 //   node tools/sync-pob.mjs --dry-run  build and check the new copy, but don't switch over
 //   node tools/sync-pob.mjs --pob "D:\Some\Other\PoB2 folder"
+//   --from <dir> / --dest <dir>        folders holding the current pob2/ + runtime/ and
+//                                      where to put the new ones (default: vendor/)
+//
+// The app's "Update" button in Settings runs this too (in the exe with --dest in userData).
 //
 // Everything is built in vendor/*.new first and checked with a real character load and
 // item comparison. Only if that passes are the old folders moved to vendor/*.old and the
@@ -16,7 +20,6 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const vendor = join(root, "vendor");
 const args = process.argv.slice(2);
 const flag = (name) => args.includes(name);
 const opt = (name) => {
@@ -24,10 +27,14 @@ const opt = (name) => {
   return i >= 0 ? args[i + 1] : undefined;
 };
 
+const vendor = opt("--dest") ?? join(root, "vendor");
+const from = opt("--from") ?? vendor;
 const pobInstall = opt("--pob") ?? join(process.env.APPDATA ?? "", "Path of Building Community (PoE2)");
 
 // What we take from the PoB2 install. Everything else there (exe, graphics DLLs) is not needed headless.
 const POB_DIRS = ["Classes", "Modules", "Data", "TreeData", "lua", "Assets"];
+// Tree/item art is never drawn headless and is most of the size.
+const IMAGES = /\.(zst|png|jpg|webp)$/i;
 const POB_FILES = ["Launch.lua", "GameVersions.lua", "UpdateCheck.lua", "manifest.xml", "LICENSE.md"];
 // lua51/lua-utf8 link against the Visual C++ runtime. PoB ships it next to its exe (app-local)
 // rather than relying on the system having it, so we do the same: the release must start on a
@@ -45,6 +52,9 @@ function die(msg) {
   console.error(`\n✖ ${msg}`);
   process.exit(1);
 }
+
+// Anything unexpected (missing file, full disk): one readable line, no stack trace.
+process.on("uncaughtException", (err) => die(`Update stopped, the current copy is unchanged.\n${err.message}`));
 
 function pobVersion(dir) {
   try {
@@ -76,7 +86,9 @@ function overlayBridgeRunning() {
 async function fetchHeadlessFiles(version, destDir, fallbackDir) {
   for (const f of HEADLESS_FILES) {
     let got = false;
-    for (const ref of [`v${version}`, "master"]) {
+    const existing = existsSync(join(fallbackDir, f));
+    // Without a file for this exact version, a copy known to work beats whatever master has.
+    for (const ref of existing ? [`v${version}`] : [`v${version}`, "master"]) {
       const url = `https://raw.githubusercontent.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/${ref}/src/${f}`;
       try {
         const res = await fetch(url);
@@ -91,7 +103,7 @@ async function fetchHeadlessFiles(version, destDir, fallbackDir) {
       }
     }
     if (!got) {
-      if (!existsSync(join(fallbackDir, f))) die(`Could not download ${f} and there is no existing copy to reuse.`);
+      if (!existing) die(`Could not download ${f} and there is no existing copy to reuse.`);
       copyFileSync(join(fallbackDir, f), join(destDir, f));
       say(`  ${f}: kept existing copy (download failed)`);
     }
@@ -107,7 +119,7 @@ function buildRuntime(destDir) {
     copyFileSync(src, join(destDir, dll));
   }
 
-  const exeSrc = [join(vendor, "runtime", "luajit.exe"), join(process.env.LOCALAPPDATA ?? "", "Programs", "LuaJIT", "bin", "luajit.exe")]
+  const exeSrc = [join(from, "runtime", "luajit.exe"), join(process.env.LOCALAPPDATA ?? "", "Programs", "LuaJIT", "bin", "luajit.exe")]
     .find(existsSync);
   if (!exeSrc) die("No luajit.exe found (neither vendor/runtime nor a LuaJIT install).");
   const exe = readFileSync(exeSrc);
@@ -196,18 +208,42 @@ function verify(runtimeDir, pobDir) {
   });
 }
 
-function swapIn(name) {
-  const live = join(vendor, name);
-  const staged = join(vendor, `${name}.new`);
-  const old = join(vendor, `${name}.old`);
-  rmSync(old, { recursive: true, force: true });
-  if (existsSync(live)) renameSync(live, old);
-  renameSync(staged, live);
+/** Rename, waiting out short locks (antivirus and indexing like freshly copied files). */
+function move(src, dst) {
+  for (let i = 0; ; i++) {
+    try {
+      return renameSync(src, dst);
+    } catch (err) {
+      if (i === 10) throw err;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300);
+    }
+  }
+}
+
+/** Put the staged folders in place; if any step fails, put the old ones back. */
+function swapIn(names) {
+  const undo = [];
+  try {
+    for (const name of names) {
+      const live = join(vendor, name);
+      const old = join(vendor, `${name}.old`);
+      rmSync(old, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
+      if (existsSync(live)) {
+        move(live, old);
+        undo.unshift(() => move(old, live));
+      }
+      move(join(vendor, `${name}.new`), live);
+      undo.unshift(() => move(live, join(vendor, `${name}.new`)));
+    }
+  } catch (err) {
+    for (const step of undo) step();
+    die(`Could not replace the old copy, so it was kept.\n${err.message}`);
+  }
 }
 
 // ---------------------------------------------------------------------------
 const installed = pobVersion(pobInstall);
-const current = pobVersion(join(vendor, "pob2"));
+const current = pobVersion(join(from, "pob2"));
 if (!installed) die(`No PoB2 install found at ${pobInstall} (use --pob <folder>).`);
 
 say(`Installed PoB2:   v${installed}   (${pobInstall})`);
@@ -231,11 +267,14 @@ rmSync(stagedRuntime, { recursive: true, force: true });
 
 say("\nCopying PoB2 files…");
 mkdirSync(stagedPob, { recursive: true });
-for (const d of POB_DIRS) cpSync(join(pobInstall, d), join(stagedPob, d), { recursive: true });
+for (const d of POB_DIRS) cpSync(join(pobInstall, d), join(stagedPob, d), {
+  recursive: true,
+  filter: (src) => !IMAGES.test(src),
+});
 for (const f of POB_FILES) cpSync(join(pobInstall, f), join(stagedPob, f));
 
 say("Fetching headless stubs…");
-await fetchHeadlessFiles(installed, stagedPob, join(vendor, "pob2"));
+await fetchHeadlessFiles(installed, stagedPob, join(from, "pob2"));
 
 say("Preparing runtime…");
 buildRuntime(stagedRuntime);
@@ -263,6 +302,5 @@ if (dryRun) {
   process.exit(0);
 }
 
-swapIn("pob2");
-swapIn("runtime");
+swapIn(["pob2", "runtime"]);
 say(`\n✔ Overlay now uses PoB2 v${installed}. The previous copy is in vendor/pob2.old and vendor/runtime.old.`);

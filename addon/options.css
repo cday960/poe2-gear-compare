@@ -1,0 +1,9 @@
+body { margin: 0; background: #141210; color: #ddd6ca; font: 15px/1.5 "Segoe UI", system-ui, sans-serif; }
+main { max-width: 620px; margin: 40px auto; padding: 0 20px; }
+h1 { font-size: 20px; color: #c9a86a; }
+li { margin: 4px 0; }
+input { width: 7em; padding: 6px 10px; background: #0f0d0b; color: inherit; border: 1px solid #5a4a36; border-radius: 4px; font: 20px monospace; letter-spacing: 0.15em; }
+button { padding: 8px 18px; background: #2a241d; color: inherit; border: 1px solid #5a4a36; border-radius: 4px; font: inherit; cursor: pointer; }
+.muted { color: #8a8378; font-size: 13px; }
+.ok { color: #6fd16f; }
+.bad { color: #e5625a; }

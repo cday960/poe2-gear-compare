@@ -1,7 +1,8 @@
 // Build a shareable release into app/release/<version>/:
 //   PoE2-Gear-Compare-<version>-Setup.exe     installer (recommended)
 //   PoE2-Gear-Compare-<version>-portable.zip  extract-and-run
-//   SHA256SUMS.txt                            checksums of the two
+//   PoE2-Gear-Compare-<version>-firefox-addon.zip  trade site addon (unsigned)
+//   SHA256SUMS.txt                            checksums of the three
 //   RELEASE_NOTES.md                          paste into the GitHub release
 //
 // Usage (in app/):  npm run release            build
@@ -34,6 +35,8 @@ const dirty = git("status", "--porcelain");
 if (dirty && !allowDirty) {
   fail(`Uncommitted changes, so the release wouldn't match a commit:\n${dirty}\nCommit first, or pass --allow-dirty.`);
 }
+const addonVersion = JSON.parse(readFileSync(join(root, "addon", "manifest.json"), "utf8")).version;
+if (addonVersion !== version) fail(`addon/manifest.json is version ${addonVersion}, the app is ${version}. Make them match.`);
 const tag = `v${version}`;
 if (git("tag", "--list", tag) && git("rev-list", "-n", "1", tag) !== git("rev-parse", "HEAD")) {
   fail(`Tag ${tag} already exists on another commit. Bump "version" in app/package.json.`);
@@ -58,6 +61,7 @@ run(join(appDir, "node_modules", "electron-builder", "cli.js"), [
 const setup = `PoE2-Gear-Compare-${version}-Setup.exe`;
 const portable = `PoE2-Gear-Compare-${version}-portable.zip`;
 for (const f of [setup, portable]) if (!existsSync(join(staging, f))) fail(`expected ${f} was not built`);
+const addon = `PoE2-Gear-Compare-${version}-firefox-addon.zip`;
 const tryRm = (p) => {
   try {
     rmSync(p, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
@@ -67,7 +71,7 @@ const tryRm = (p) => {
   }
 };
 mkdirSync(outDir, { recursive: true });
-for (const f of [setup, portable, "SHA256SUMS.txt", "RELEASE_NOTES.md"]) tryRm(join(outDir, f));
+for (const f of [setup, portable, addon, "SHA256SUMS.txt", "RELEASE_NOTES.md"]) tryRm(join(outDir, f));
 const move = (from, to) => {
   try {
     renameSync(from, to);
@@ -78,6 +82,12 @@ const move = (from, to) => {
 };
 move(join(staging, setup), join(outDir, setup));
 move(join(staging, portable), join(outDir, portable));
+// manifest.json has to sit at the top level of the zip.
+const psQuote = (s) => `'${s.replaceAll("'", "''")}'`;
+execFileSync("powershell.exe", [
+  "-NoProfile", "-Command",
+  `Compress-Archive -Path ${psQuote(join(root, "addon", "*"))} -DestinationPath ${psQuote(join(outDir, addon))} -ErrorAction Stop`,
+]);
 // The unpacked folder stays out of the project (test the Setup.exe or zip instead).
 tryRm(staging);
 // Leftovers from older layouts: unpacked builds, auto-update metadata, builder debug files.
@@ -88,7 +98,7 @@ for (const d of readdirSync(join(appDir, "release"))) if (d.startsWith(".staging
 
 // 4. Checksums + notes -----------------------------------------------------------------
 const sha = (f) => createHash("sha256").update(readFileSync(join(outDir, f))).digest("hex");
-writeFileSync(join(outDir, "SHA256SUMS.txt"), [setup, portable].map((f) => `${sha(f)}  ${f}`).join("\n") + "\n");
+writeFileSync(join(outDir, "SHA256SUMS.txt"), [setup, portable, addon].map((f) => `${sha(f)}  ${f}`).join("\n") + "\n");
 
 let prevTag = "";
 try {
@@ -114,6 +124,7 @@ against what you have equipped, calculated by Path of Building 2 (engine v${pobV
 ### Download
 - **${setup}** (${mb(setup)}): installer, recommended
 - **${portable}** (${mb(portable)}): no install, extract the whole folder and run \`PoE2 Gear Compare.exe\`
+- **${addon}**: optional Firefox addon that adds a Compare button to pathofexile.com/trade2 (setup below)
 
 Windows may show "Windows protected your PC" because the app isn't code-signed: **More info → Run anyway**.
 
@@ -121,6 +132,12 @@ Windows may show "Windows protected your PC" because the app isn't code-signed: 
 1. Install [Path of Building 2](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/releases).
 2. In PoB2: **Import/Export Build** → log in → pick your character → **Import**. The overlay reads that import; it never logs in to your account itself.
 3. Start PoE2 Gear Compare: it sits in the system tray (gold diamond). Click it for Settings.
+
+### Trade site addon (Firefox)
+1. In Firefox, open \`about:debugging#/runtime/this-firefox\` → **Load Temporary Add-on…** → pick the addon zip.
+2. In the app's Settings, under **Trade site addon**, tick the box and click **Pair addon**, then type the code into the addon's setup page.
+
+The addon isn't signed by Mozilla yet, so Firefox removes it when it closes.
 
 ### Hotkeys
 | | |
@@ -132,6 +149,8 @@ Windows may show "Windows protected your PC" because the app isn't code-signed: 
 
 ### Changes
 ${changes}
+
+This product isn't affiliated with or endorsed by Grinding Gear Games in any way.
 
 ### Checksums (SHA-256)
 \`\`\`
@@ -145,5 +164,6 @@ console.log(`
   Upload to the GitHub release ${tag}:
     ${setup}  (${mb(setup)})
     ${portable}  (${mb(portable)})
+    ${addon}
     SHA256SUMS.txt
   Release text: RELEASE_NOTES.md${dirty ? "\n  ⚠ built with uncommitted changes (--allow-dirty)" : ""}`);

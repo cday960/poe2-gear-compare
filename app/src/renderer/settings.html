@@ -15,6 +15,7 @@
   <main>
     <section>
       <h2>Character</h2>
+      <div id="pob-outdated" class="notice" hidden></div>
       <div id="status" class="status"></div>
       <div class="row">
         <button id="reload">Sync from PoB2</button>
@@ -90,6 +91,23 @@
         <input type="text" id="opt-cache" spellcheck="false">
       </label>
     </section>
+    <section>
+      <h2>Trade site addon (Firefox)</h2>
+      <label class="block"><input type="checkbox" id="addon-on"> Let the browser addon compare trade listings with my build</label>
+      <div id="addon-box" hidden>
+        <div class="row">
+          <button id="addon-pair">Pair addon</button>
+          <button id="addon-unpair">Unpair all</button>
+          <span id="addon-status" class="muted"></span>
+        </div>
+        <div id="addon-code-row" class="row" hidden>
+          <span>Type this code in the addon's setup page:</span>
+          <b id="addon-code" class="pair-code"></b>
+          <span class="muted">valid for 2 minutes</span>
+        </div>
+      </div>
+    </section>
+
     <section>
       <h2>App</h2>
       <div class="row">

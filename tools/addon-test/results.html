@@ -1,0 +1,63 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Mock trade results</title>
+<style>body{background:#000;color:#7f7f7f;font:15px serif;text-align:center}.row{display:flex;border-bottom:1px solid #333;padding:10px}.left{width:15%}.middle{width:60%}.right{width:25%}.item-mod{position:relative}.l{position:absolute;left:0}</style></head><body>
+<!-- Hand-written mock of the trade site's two listing layouts; the item is the same in both. -->
+<div class="resultset">
+<div class="row" data-id="new"><div class="left"></div>
+ <div class="middle"><div class="item-popup item-popup--rare">
+  <div class="item-popup__header"><div class="item-popup__header-line">Brimstone Coil</div><div class="item-popup__header-line">Ruby Ring</div></div>
+  <div class="item-popup__content">
+   <div class="item-popup__property"><span type="0"><span>Ring</span></span></div>
+   <div class="item-popup__property"><span data-field="ilvl"><span>Item Level: </span><span>78</span></span></div>
+   <div class="item-popup__property item-popup__property--requirements">Requires: <span data-field="lvl"><span>Level</span> <span>54</span></span></div>
+   <div class="item-mod item-mod--implicit"><span class="lc s">+26% to <u>Fire Resistance</u></span></div>
+   <div class="item-mod item-mod--explicit"><span class="lc l pr">P4<span class="d">[8—12 to 18—21]</span></span><span class="lc s">Adds 11 to 21 Cold damage to Attacks</span><span class="lc r"><span class="d">Icy</span></span></div>
+   <div class="item-mod item-mod--explicit"><span class="lc l pr">P3</span><span class="lc s">27% increased Cold Damage</span></div>
+   <div class="item-mod item-mod--explicit"><span class="lc l pr">P1</span><span class="lc s">18% increased Rarity of Items found</span></div>
+   <div class="item-mod item-mod--explicit"><span class="lc l su">S6</span><span class="lc s">+19% to Cold Resistance</span></div>
+   <div class="item-mod item-mod--explicit"><span class="lc l su">S2</span><span class="lc s">+22% to Chaos Resistance</span></div>
+   <div class="item-mod item-mod--explicit"><span class="lc l su">S4</span><span class="lc s">Gain 7 Mana per enemy killed</span></div>
+   <div class="item-mod item-mod--pseudo"><span class="lc s">+26% total to Fire Resistance</span></div>
+   <div class="item-mod item-mod--pseudo"><span class="lc s">+22% total to Chaos Resistance</span></div>
+  </div></div></div>
+ <div class="right"><div class="details"><div class="price">Asking Price: 1x Divine Orb</div><div class="btns"><button class="btn direct-btn">Teleport to Hideout</button></div></div></div>
+</div>
+<div class="row" data-id="old"><div class="left"></div>
+ <div class="middle"><div class="itemPopupContainer newItemPopup rarePopup"><div class="itemBoxContent">
+  <div class="itemHeader doubleLine"><div class="itemName"><span class="lc">Brimstone Coil</span></div><div class="itemName typeLine"><span class="lc">Ruby Ring</span></div></div>
+  <div class="content"><div class="property"><span class="lc"><span>Ring</span></span></div>
+  <div class="itemLevel"><span class="lc s" data-field="ilvl"><span>Item Level: </span><span>78</span></span></div>
+  <div class="implicitMod"><span class="lc s">+26% to Fire Resistance</span></div>
+  <div class="explicitMod"><span class="lc l">P4</span><span class="lc s">Adds 11 to 21 Cold damage to Attacks</span></div>
+  <div class="explicitMod"><span class="lc l">P3</span><span class="lc s">27% increased Cold Damage</span></div>
+  <div class="explicitMod"><span class="lc l">P1</span><span class="lc s">18% increased Rarity of Items found</span></div>
+  <div class="explicitMod"><span class="lc l">S6</span><span class="lc s">+19% to Cold Resistance</span></div>
+  <div class="explicitMod"><span class="lc l">S2</span><span class="lc s">+22% to Chaos Resistance</span></div>
+  <div class="explicitMod"><span class="lc l">S4</span><span class="lc s">Gain 7 Mana per enemy killed</span></div>
+  <div class="pseudoMod"><span class="lc s">+26% total to Fire Resistance</span></div>
+ </div></div></div></div>
+ <div class="right"><button class="btn whisper-btn">Whisper</button></div>
+</div>
+<!-- every kind of line at once: sockets, runes, quality, fractured, desecrated, corrupted -->
+<div class="row" data-id="armour"><div class="left"><div class="sockets"><div class="socket socket--rune"></div><div class="socket socket--rune"></div></div></div>
+ <div class="middle"><div class="item-popup item-popup--rare">
+  <div class="item-popup__header"><div class="item-popup__header-line">Grim Crown</div><div class="item-popup__header-line">Vermeil Circlet</div></div>
+  <div class="item-popup__content">
+   <div class="item-popup__property"><span type="0"><span>Helmet</span></span></div>
+   <div class="item-popup__property"><span class="lc s" data-field="quality"><span>Quality: </span><span>+20%</span></span></div>
+   <div class="item-popup__property"><span class="lc s" data-field="es"><span>Energy Shield: </span><span>1,112</span></span></div>
+   <div class="item-popup__property"><span data-field="ilvl"><span>Item Level: </span><span>78</span></span></div>
+   <div class="item-mod item-mod--enchant"><span class="lc s">+10 to Intelligence</span></div>
+   <div class="item-mod item-mod--rune"><span class="lc s">+24% to Fire Resistance</span></div>
+   <div class="item-mod item-mod--fractured"><span class="lc l pr">P1</span><span class="lc s">+120 to maximum Life</span></div>
+   <div class="item-mod item-mod--explicit"><span class="lc l pr">P2</span><span class="lc s">45% increased Energy Shield<br>+39 to maximum Mana</span></div>
+   <div class="item-mod item-mod--desecrated"><span class="lc l su">S1</span><span class="lc s">+40% to Cold Resistance</span></div>
+   <div><span class="lc" style="color:var(--colour-unmet)">Corrupted</span></div>
+  </div></div></div>
+ <div class="right"><button class="btn direct-btn">Teleport to Hideout</button></div>
+</div>
+</div>
+<script>
+// a row that arrives later, like scrolling for more results
+setTimeout(() => { const r = document.querySelector('[data-id=new]').cloneNode(true); r.dataset.id = 'late'; r.querySelectorAll('.pgc-compare,.pgc-panel').forEach(e => e.remove());
+  r.querySelector('.item-popup').className = 'item-popup item-popup--magic'; document.querySelector('.resultset').append(r); }, 500);
+</script></body></html>

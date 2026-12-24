@@ -25,6 +25,27 @@ calculation engine, run headless.
 Both can be changed in Settings. The overlay never talks to GGG itself: it only reads what
 PoB2 imported.
 
+## Trade site addon (Firefox)
+
+**addon/** puts a **Compare** button on each listing at pathofexile.com/trade2, beside
+"Teleport to Hideout". It shows the same comparison as the in-game popup, under the item.
+The overlay app must be running.
+
+1. In Firefox, open `about:debugging#/runtime/this-firefox`, click **Load Temporary
+   Add-on…** and pick `addon/manifest.json`. A setup page opens.
+2. In the app's Settings, under **Trade site addon**, tick the box and click **Pair addon**.
+3. Type the 6-digit code into the setup page.
+
+A temporary addon is removed when Firefox closes. To install it permanently (or share it),
+Mozilla has to sign it: zip the *contents* of `addon/` and upload it at
+<https://addons.mozilla.org/developers/> ("On your own" keeps it unlisted).
+
+The addon reads only the listing shown on the page, when you click, and sends no requests
+to the trade site. The app listens on `127.0.0.1:47821` only while the option is on, and
+answers only paired browser extensions.
+
+This product isn't affiliated with or endorsed by Grinding Gear Games in any way.
+
 ## Setup (fresh clone)
 
 Needs Windows, Node.js, LuaJIT and an installed Path of Building 2.
@@ -53,13 +74,15 @@ npm run release   # shareable release -> app/release/<version>/
 |---|---|
 | `PoE2-Gear-Compare-<version>-Setup.exe` | installer (recommended for friends) |
 | `PoE2-Gear-Compare-<version>-portable.zip` | extract and run, no install |
+| `PoE2-Gear-Compare-<version>-firefox-addon.zip` | the trade site addon (unsigned) |
 | `SHA256SUMS.txt` | checksums |
 | `RELEASE_NOTES.md` | text for the GitHub release (install steps, hotkeys, changes since the last tag) |
 
 The build carries its own copy of PoB2 with the passive-tree images left out (~58 MB
 instead of ~450 MB; the headless engine never draws them), plus `How to use.txt` and
 third-party notices. It contains no personal data: each user's character comes from their
-own PoB2 import. Bump `version` in `app/package.json` before each new release.
+own PoB2 import. Bump `version` in `app/package.json` and
+`addon/manifest.json` (they must match) before each new release.
 
 ## Restarting after code changes
 
@@ -71,8 +94,15 @@ Tray menu or Settings → App:
 
 ## Updating Path of Building
 
-After PoB2 updates itself, quit the overlay and run `npm run sync-pob` in `app/`.
-It builds and checks the new copy before switching over (`--check`, `--dry-run`, `--force`).
+The overlay calculates with its own copy of PoB2. When your installed PoB2 is newer, Settings
+shows an **Update to …** button: it stops the engine, builds and checks a new copy, switches
+over and reloads your character. If the check fails, the old copy stays in use.
+
+The exe keeps its updated copy in `%APPDATA%\poe2-gear-compare\engine`; from source it goes
+into `vendor/`. The one thing it downloads is two small headless stubs from PoB's GitHub.
+
+`npm run sync-pob` in `app/` does the same from the command line, with the overlay closed
+(`--check`, `--dry-run`, `--force`).
 
 ## Useful commands (in `app/`)
 
@@ -81,6 +111,7 @@ It builds and checks the new copy before switching over (`--check`, `--dry-run`,
 | `npm start` | Build and run the overlay |
 | `npm run typecheck` | TypeScript check |
 | `npm run sync-pob` | Sync the PoB2 copy after a PoB update |
+| `node ../tools/addon-test/run.mjs` | Test the addon in a throwaway Firefox with a mock trade page (build first; turn the addon option off in, or quit, a running overlay) |
 | `npm run dist` | Build the exe (folder) into `release/` |
 | `node ../pob-bridge/try.mjs ../pob-bridge/test-items/helmet.txt 5` | Compare an item from the command line |
 

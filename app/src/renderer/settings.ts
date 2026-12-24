@@ -1,5 +1,5 @@
 import type { Api } from "../preload/preload";
-import type { AppState, Settings } from "../shared/types";
+import type { AddonState, AppState, Settings } from "../shared/types";
 
 declare global {
   interface Window { api: Api }
@@ -29,7 +29,44 @@ function row(label: string, value: string | Node): Node[] {
   return [k, v];
 }
 
+let updateError = "";
+
+/** Notice shown while the overlay's PoB copy is older than the installed one, with the update button. */
+function renderOutdated(): void {
+  const box = $("pob-outdated");
+  const { ours, installed, outdated, updating } = state.pob;
+  box.hidden = !outdated && !updating;
+  box.replaceChildren();
+  if (box.hidden) return;
+  const title = document.createElement("b");
+  title.textContent = `The overlay is using an older Path of Building (${ours}) than yours (${installed}).`;
+  const button = document.createElement("button");
+  button.id = "pob-update";
+  button.textContent = updating ? "Updating…" : `Update to ${installed}`;
+  button.disabled = updating;
+  button.addEventListener("click", async () => {
+    updateError = "";
+    const r = await window.api.updatePob();
+    if (!r.ok) updateError = r.error ?? "Unknown error";
+    renderOutdated();
+  });
+  const line = document.createElement("div");
+  line.className = "row";
+  const hint = document.createElement("span");
+  hint.className = "muted";
+  hint.textContent = "Takes a few seconds. Comparing is paused meanwhile.";
+  line.append(button, hint);
+  box.append(title, " Its numbers may be wrong until it's updated.", line);
+  if (updateError && !updating) {
+    const err = document.createElement("pre");
+    err.className = "build-err";
+    err.textContent = `Update failed, still using ${ours}.\n${updateError}`;
+    box.append(err);
+  }
+}
+
 function renderStatus(): void {
+  renderOutdated();
   const box = $("status");
   box.replaceChildren();
 
@@ -46,6 +83,8 @@ function renderStatus(): void {
   dot.className = `dot ${cls}`;
   bridge.append(dot, text);
   box.append(...row("PoB engine", bridge));
+  const { ours, installed } = state.pob;
+  if (ours) box.append(...row("PoB version", ours === installed ? `${ours} (same as your PoB2)` : ours));
 
   if (state.character) {
     const c = state.character;
@@ -222,6 +261,7 @@ async function init(): Promise<void> {
 
   $("reload").addEventListener("click", () => window.api.reloadCharacter());
   void initRestart();
+  void initAddon();
   initOverlay();
 
   const penSel = $<HTMLSelectElement>("pen-select");
@@ -322,4 +362,26 @@ function initOverlay(): void {
       window.api.dismissOverlay();
     }
   });
+}
+
+async function initAddon(): Promise<void> {
+  const on = $<HTMLInputElement>("addon-on");
+  const render = (a: AddonState) => {
+    $("addon-box").hidden = !on.checked;
+    $("addon-status").textContent =
+      a.error ?? (a.paired ? `${a.paired} browser${a.paired > 1 ? "s" : ""} paired` : "No browser paired yet");
+    $<HTMLButtonElement>("addon-pair").disabled = !a.listening;
+    $<HTMLButtonElement>("addon-unpair").disabled = !a.paired;
+    $("addon-code-row").hidden = !a.code;
+    $("addon-code").textContent = a.code ?? "";
+  };
+  on.checked = settings.addonEnabled;
+  on.addEventListener("change", async () => {
+    settings = await window.api.updateSettings({ addonEnabled: on.checked });
+    render(await window.api.addonState());
+  });
+  $("addon-pair").addEventListener("click", () => window.api.pairAddon());
+  $("addon-unpair").addEventListener("click", () => window.api.unpairAddons());
+  window.api.onAddon(render);
+  render(await window.api.addonState());
 }

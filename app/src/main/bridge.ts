@@ -20,6 +20,7 @@ export class PobBridge extends EventEmitter {
   private nextId = 1;
   private stderrTail = "";
   private stopping = false;
+  private restartTimer?: NodeJS.Timeout;
   private readyWaiters: Array<() => void> = [];
   status: BridgeStatus = "stopped";
   lastError?: string;
@@ -56,14 +57,23 @@ export class PobBridge extends EventEmitter {
         return;
       }
       this.fail(`PoB exited (code ${code}). ${this.lastLogLine()}`);
-      setTimeout(() => !this.stopping && this.start(), RESTART_DELAY_MS);
+      this.restartTimer = setTimeout(() => this.start(), RESTART_DELAY_MS);
     });
   }
 
   stop(): void {
     this.stopping = true;
+    clearTimeout(this.restartTimer);
     this.child?.stdin.end();
     this.child?.kill();
+  }
+
+  /** Stop and wait until the process is gone, so its files can be replaced. */
+  async stopAndWait(): Promise<void> {
+    const child = this.child;
+    const gone = child && new Promise<void>((res) => child.once("exit", () => res()));
+    this.stop();
+    await gone;
   }
 
   /** Resolves once the PoB process has booted. */

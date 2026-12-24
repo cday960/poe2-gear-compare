@@ -15,6 +15,7 @@ function defaults(): Settings {
     restoreClipboard: true,
     popupPosition: null,
     resistancePenalty: -60,
+    addonEnabled: false,
   };
 }
 

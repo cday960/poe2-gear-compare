@@ -33,8 +33,19 @@ SETTINGS (tray icon -> Settings)
 - Resistances: endgame penalty (-60%) is the default. Still in the campaign? Type the fire
   resistance shown in brackets on your character sheet and press Calibrate.
 - Hotkeys can be changed.
+- When Path of Building 2 updates, Settings shows an "Update to ..." button. Click it so the
+  overlay calculates with the same version.
+
+TRADE SITE ADDON (Firefox, optional)
+- Adds a Compare button to listings on pathofexile.com/trade2. The app must be running.
+- Open about:debugging#/runtime/this-firefox in Firefox, click "Load Temporary Add-on..."
+  and pick the firefox-addon zip from the release page. Firefox removes it when it closes.
+- In Settings, tick the box under "Trade site addon", click "Pair addon", and type the code
+  into the addon's setup page.
 
 TROUBLESHOOTING
 - "No character loaded": import your character in PoB2 (see above), then press Ctrl+Shift+G.
 - Hotkey does nothing: by default it only works while Path of Exile 2 is the active window.
 - Debug log: %APPDATA%\poe2-gear-compare\debug.log
+
+This product isn't affiliated with or endorsed by Grinding Gear Games in any way.

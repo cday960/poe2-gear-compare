@@ -1,6 +1,6 @@
 {
   "name": "poe2-gear-compare",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "PoE2 overlay: compare hovered gear against your equipped items using Path of Building 2",
   "main": "dist/main/index.js",
   "scripts": {
@@ -45,6 +45,14 @@
       {
         "from": "../pob-bridge/bridge.lua",
         "to": "pob-bridge/bridge.lua"
+      },
+      {
+        "from": "../pob-bridge/test-items/helmet.txt",
+        "to": "pob-bridge/test-items/helmet.txt"
+      },
+      {
+        "from": "../tools/sync-pob.mjs",
+        "to": "tools/sync-pob.mjs"
       },
       {
         "from": "../vendor/runtime",
