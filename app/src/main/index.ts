@@ -52,16 +52,16 @@ function broadcastState(): void {
   updateTray();
 }
 
-/** Socket-group indices to compute DPS for, from the skill labels the user picked. */
-function selectedSkillKeys(skills: SkillInfo[], wanted: string[]): string[] {
+/** Skills to compute DPS for, from the labels the user picked. auto = none of those apply. */
+function selectedSkillKeys(skills: SkillInfo[], wanted: string[]): { keys: string[]; auto: boolean } {
   if (wanted.length) {
     const set = new Set(wanted);
     // Match by entry label; a label saved before stat sets existed ("Firebolt") still
     // matches its group's default entry.
     const picked = skills.filter((s) => set.has(s.label) || (s.isDefault && set.has(s.groupLabel))).map((s) => s.key);
-    if (picked.length) return [...new Set(picked)];
+    if (picked.length) return { keys: [...new Set(picked)], auto: false };
   }
-  return [...skills].filter((s) => s.dps > 0).sort((a, b) => b.dps - a.dps).slice(0, 3).map((s) => s.key);
+  return { keys: [...skills].filter((s) => s.dps > 0).sort((a, b) => b.dps - a.dps).slice(0, 3).map((s) => s.key), auto: true };
 }
 
 // ---------------------------------------------------------------------------
@@ -70,10 +70,9 @@ function selectedSkillKeys(skills: SkillInfo[], wanted: string[]): string[] {
 /** Compare against the loaded character with the user's ticked skills (game and addon). */
 async function compareItem(itemText: string, source: string): Promise<CompareResult> {
   if (pobUpdating()) throw new Error("Path of Building is being updated. Try again in a moment.");
-  const result = await bridge.compare(
-    itemText,
-    selectedSkillKeys(character.current?.skills ?? [], settings.get().selectedSkills),
-  );
+  const { selectedSkills, weaponSets } = settings.get();
+  const { keys, auto } = selectedSkillKeys(character.current?.skills ?? [], selectedSkills);
+  const result = await bridge.compare(itemText, keys, auto, weaponSets);
   log(`compare (${source}): ok`, result.item.name, `${result.ms}ms`, result.slots.map((x) => x.slot), "skills:", result.slots[0]?.skills.map((k) => k.label) ?? []);
   return result;
 }

@@ -30,6 +30,8 @@ USING IT
 SETTINGS (tray icon -> Settings)
 - Skills to compare: tick the skills (and parts of skills, like "Vs Frozen") you care about.
   Nothing ticked = your top 3 by DPS.
+- Weapon sets: weapons are compared with the sets using the same weapon type (a talisman with
+  your talisman set). Choose "All my weapon sets" to always see every set.
 - Resistances: endgame penalty (-60%) is the default. Still in the campaign? Type the fire
   resistance shown in brackets on your character sheet and press Calibrate.
 - Hotkeys can be changed.
@@ -37,7 +39,8 @@ SETTINGS (tray icon -> Settings)
   overlay calculates with the same version.
 
 TRADE SITE ADDON (Firefox, optional)
-- Adds a Compare button to listings on pathofexile.com/trade2. The app must be running.
+- Adds a Compare button to listings on pathofexile.com/trade2 and pathofexile2.com/trade.
+  The app must be running.
 - Open about:debugging#/runtime/this-firefox in Firefox, click "Load Temporary Add-on..."
   and pick the firefox-addon zip from the release page. Firefox removes it when it closes.
 - In Settings, tick the box under "Trade site addon", click "Pair addon", and type the code

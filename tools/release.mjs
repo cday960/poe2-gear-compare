@@ -124,7 +124,7 @@ against what you have equipped, calculated by Path of Building 2 (engine v${pobV
 ### Download
 - **${setup}** (${mb(setup)}): installer, recommended
 - **${portable}** (${mb(portable)}): no install, extract the whole folder and run \`PoE2 Gear Compare.exe\`
-- **${addon}**: optional Firefox addon that adds a Compare button to pathofexile.com/trade2 (setup below)
+- **${addon}**: optional Firefox addon that adds a Compare button to pathofexile.com/trade2 and pathofexile2.com/trade (setup below)
 
 Windows may show "Windows protected your PC" because the app isn't code-signed: **More info → Run anyway**.
 

@@ -22,19 +22,24 @@ calculation engine, run headless.
 | **Ctrl+Shift+G** | Sync your character: reloads PoB2's latest import and shows how old it is. If it's more than 10 minutes old, press again to bring PoB2 to the front (or start it), then click **Import** there; the overlay announces the new import when it lands. |
 | **Ctrl+Shift+S** | Show Settings as an overlay on top of the game; Esc, the hotkey again, or clicking the game hands focus back. Needs Windowed or Borderless mode (exclusive fullscreen minimizes when another window takes focus). |
 
-Both can be changed in Settings. The overlay never talks to GGG itself: it only reads what
+All of them can be changed in Settings. Weapons and off-hand items are compared with the weapon
+sets that use the same type (or every set, if none does); Settings can show every set instead.
+Each set is calculated with its own passives and its own top skills. The overlay never talks to GGG itself: it only reads what
 PoB2 imported.
 
 ## Trade site addon (Firefox)
 
-**addon/** puts a **Compare** button on each listing at pathofexile.com/trade2, beside
-"Teleport to Hideout". It shows the same comparison as the in-game popup, under the item.
-The overlay app must be running.
+**addon/** puts a **Compare** button on each listing at pathofexile.com/trade2 and
+pathofexile2.com/trade, beside "Teleport to Hideout". It shows the same comparison as the
+in-game popup, under the item. The overlay app must be running.
 
 1. In Firefox, open `about:debugging#/runtime/this-firefox`, click **Load Temporary
    Add-on…** and pick `addon/manifest.json`. A setup page opens.
 2. In the app's Settings, under **Trade site addon**, tick the box and click **Pair addon**.
 3. Type the 6-digit code into the setup page.
+
+If a new version of the addon supports another site, Firefox withholds access to it: the setup
+page opens again, and **Allow access** fixes it.
 
 A temporary addon is removed when Firefox closes. To install it permanently (or share it),
 Mozilla has to sign it: zip the *contents* of `addon/` and upload it at

@@ -7,7 +7,9 @@
 --   {"id":1,"cmd":"ping"}
 --   {"id":2,"cmd":"load","path":"C:/.../poe_api_response.json"}
 --   {"id":3,"cmd":"skills"}
---   {"id":4,"cmd":"compare","itemText":"Item Class: ...","skills":[1,3]}
+--   {"id":4,"cmd":"compare","itemText":"Item Class: ...","skills":[1,3],"autoSkills":false,"weaponSets":"match"}
+--     weaponSets: "match" = the sets already holding this weapon type (all, if none do); "all" = every set in use
+--     autoSkills: the user picked no skills, so each weapon set shows its own top 3
 -- Every response echoes "id" and has "ok" (true/false); failures carry "error".
 -- Anything PoB itself prints goes to stderr so stdout stays pure protocol.
 
@@ -46,7 +48,8 @@ end
 -- State
 -- ---------------------------------------------------------------------------
 local calcFunc, calcBase      -- PoB's misc calculator for the loaded build
-local skillBase = {}          -- [socketGroupIndex] = base output for that skill
+local skillBase = {}          -- [skill key, plus "@set" if one was asked for] = base output for that skill
+local setBase = {}            -- [weaponSet] = base output with that weapon set active
 local loaded = false
 
 -- Stats reported for every comparison, in display order.
@@ -133,6 +136,7 @@ end
 local function refreshCalculator()
 	calcFunc, calcBase = build.calcsTab:GetMiscCalculator()
 	skillBase = {}
+	setBase = {}
 end
 
 -- ---------------------------------------------------------------------------
@@ -190,13 +194,21 @@ local function calcEntry(key, override)
 	local i, j, k = parseKey(key)
 	local o = override or {}
 	o.mainSocketGroup = i
-	return withEntry(i, j, k, function() return calcFunc(o) end)
+	if not o.weaponSet then return withEntry(i, j, k, function() return calcFunc(o) end) end
+	-- PoB can fail on a skill in a weapon set it can't be used in (e.g. a talisman's summon in a
+	-- sword set). It does nothing there, so report no DPS rather than failing the comparison.
+	local ok, result = pcall(withEntry, i, j, k, function() return calcFunc(o) end)
+	if ok then return result end
+	log("skill " .. tostring(key) .. " skipped in weapon set " .. o.weaponSet .. ": " .. tostring(result))
+	return {}
 end
 
--- Base output for one entry; cached until the build changes.
-local function baseForEntry(key)
-	if not skillBase[key] then skillBase[key] = calcEntry(key) end
-	return skillBase[key]
+-- Base output for one entry; cached until the build changes. Without a weapon set, PoB uses
+-- one the skill is assigned to.
+local function baseForEntry(key, set)
+	local id = set and (key .. "@" .. set) or key
+	if not skillBase[id] then skillBase[id] = calcEntry(key, { weaponSet = set }) end
+	return skillBase[id]
 end
 
 -- All entries, in skill-tab order.
@@ -248,9 +260,9 @@ local function captureTooltip()
 	}
 end
 
-local function compareLines(output)
+local function compareLines(before, after)
 	local tip = captureTooltip()
-	build:AddStatComparesToTooltip(tip, calcBase, output, "")
+	build:AddStatComparesToTooltip(tip, before, after, "")
 	local result = {}
 	for _, raw in ipairs(tip.lines) do
 		local text = stripColors(raw)
@@ -260,6 +272,77 @@ local function compareLines(output)
 		end
 	end
 	return result
+end
+
+-- ---------------------------------------------------------------------------
+-- Weapon sets
+-- ---------------------------------------------------------------------------
+local AUTO_SKILLS = 3
+
+local function setItems(set)
+	local itemsTab = build.itemsTab
+	local found = {}
+	for _, hand in ipairs({ "Weapon 1", "Weapon 2" }) do
+		local slot = itemsTab.slots[weaponSetSlotName(hand, set)]
+		found[#found + 1] = slot and itemsTab.items[slot.selItemId]
+	end
+	return found
+end
+
+-- PoB calls caster staves and quarterstaves both "Staff"; only the subtype differs.
+local function sameWeaponType(a, b)
+	return a.type == b.type and (a.base.subType == "Warstaff") == (b.base.subType == "Warstaff")
+end
+
+-- The sets to compare a weapon or off-hand item with, and whether the character uses several.
+local function weaponSetsFor(item, mode, activeSet)
+	local used, matching = {}, {}
+	for set = 1, build.itemsTab:GetWeaponSetCount() do
+		local items = setItems(set)
+		if #items > 0 or set == activeSet then
+			used[#used + 1] = set
+			for _, other in ipairs(items) do
+				if sameWeaponType(item, other) then
+					matching[#matching + 1] = set
+					break
+				end
+			end
+		end
+	end
+	local chosen = {}
+	for _, set in ipairs((mode ~= "all" and #matching > 0) and matching or used) do chosen[set] = true end
+	return chosen, #used > 1
+end
+
+-- Pasting copies runes from the weapon being replaced, but PoB takes them from the active set.
+-- For another set, repeat its paste (CreateDisplayItemFromRaw) with that set's own weapon.
+local function pasteForSlot(raw, slotName)
+	local item = new("Item"):Item(raw)
+	build.itemsTab:CopyAnointsAndAugments(item, main.migrateAugments, false, slotName)
+	item:NormaliseQuality()
+	item:BuildModList()
+	return item
+end
+
+-- The highest-DPS skills in one weapon set; if none works there yet, the best with the new item.
+local function topSkills(entries, set, override)
+	local function best(dpsOf)
+		local list = {}
+		for _, e in ipairs(entries) do
+			local dps = dpsOf(e.key)
+			if dps > 0 then list[#list + 1] = { key = e.key, dps = dps, order = #list } end
+		end
+		table.sort(list, function(a, b)
+			if a.dps ~= b.dps then return a.dps > b.dps end
+			return a.order < b.order
+		end)
+		local keys = {}
+		for i = 1, math.min(AUTO_SKILLS, #list) do keys[i] = list[i].key end
+		return keys
+	end
+	local keys = best(function(key) return skillDPS(baseForEntry(key, set)) end)
+	if #keys > 0 then return keys end
+	return best(function(key) return skillDPS(calcEntry(key, override())) end)
 end
 
 -- ---------------------------------------------------------------------------
@@ -350,60 +433,89 @@ function commands.compare(req)
 	-- Same path PoB uses for Ctrl+V into the Items tab.
 	local itemsTab = build.itemsTab
 	itemsTab.displayItem = nil
-	itemsTab:CreateDisplayItemFromRaw(req.itemText:gsub("\r\n", "\n"), true)
+	local raw = req.itemText:gsub("\r\n", "\n")
+	itemsTab:CreateDisplayItemFromRaw(raw, true)
 	local item = itemsTab.displayItem
 	if not item or not item.base then error("PoB could not parse this item") end
 
 	local wanted = req.skills
 	if type(wanted) ~= "table" or #wanted == 0 then wanted = { build.mainSocketGroup } end
-	local labels = {}
-	for _, e in ipairs(listEntries()) do labels[e.key] = e.label end
+	local entries, labels = listEntries(), {}
+	for _, e in ipairs(entries) do labels[e.key] = e.label end
 
 	itemsTab:UpdateSockets()
-	local weaponSet = build.calcsTab.mainEnv and build.calcsTab.mainEnv.weaponSet or itemsTab.activeItemSet.weaponSet
+	local savedMain = build.mainSocketGroup
+	local activeSet = build.calcsTab.mainEnv and build.calcsTab.mainEnv.weaponSet or itemsTab.activeItemSet.weaponSet
+	local chosenSets, severalSets = weaponSetsFor(item, req.weaponSets, activeSet)
 	local slots = {}
 	for slotName, slot in pairs(itemsTab.slots) do
-		if itemsTab:IsItemValidForSlot(item, slotName) and not slot.inactive
-			and (not slot.weaponSet or slot.weaponSet == weaponSet)
+		-- Weapon sets are compared one by one. Sockets inside weapons still follow the active set.
+		local base = baseWeaponSlotName(slotName)
+		local set = slot.weaponSet and (base == "Weapon 1" or base == "Weapon 2") and slot.weaponSet or nil
+		local wantedSet = set and chosenSets[set] or not set and (not slot.weaponSet or slot.weaponSet == activeSet)
+		if wantedSet and itemsTab:IsItemValidForSlot(item, slotName) and not slot.inactive
 			and (slot.weaponSet or slot.shown()) then
 			local selItem = itemsTab.items[slot.selItemId]
-			local savedMain = build.mainSocketGroup
+			local newItem = set and set ~= activeSet and pasteForSlot(raw, slotName) or item
+			local function override() return { repSlotName = slotName, repItem = newItem, weaponSet = set } end
 
-			local mainOut = calcFunc({ repSlotName = slotName, repItem = item })
+			local mainBase = calcBase
+			if set and set ~= activeSet then
+				setBase[set] = setBase[set] or calcFunc({ weaponSet = set })
+				mainBase = setBase[set]
+			end
+			local mainOut = calcFunc(override())
 			local core = {}
 			for _, s in ipairs(CORE_STATS) do
-				local before, after = calcBase[s.key] or 0, mainOut[s.key] or 0
+				local before, after = mainBase[s.key] or 0, mainOut[s.key] or 0
 				core[#core + 1] = { key = s.key, label = s.label, before = before, after = after }
 			end
 
-			local skills = {}
-			for _, key in ipairs(wanted) do
-				local i = parseKey(key)
-				local group = i and socketGroups()[i]
-				if group and hasActiveSkill(group) then
-					local out = calcEntry(key, { repSlotName = slotName, repItem = item })
-					skills[#skills + 1] = {
-						key = tostring(key),
-						index = i,
-						label = labels[key] or groupLabel(group, i),
-						before = skillDPS(baseForEntry(key)),
-						after = skillDPS(out),
-					}
+			local skills, first = {}, nil
+			local function addSkills(keys)
+				for _, key in ipairs(keys) do
+					local i = parseKey(key)
+					local group = i and socketGroups()[i]
+					if group and hasActiveSkill(group) then
+						local before, after = baseForEntry(key, set), calcEntry(key, override())
+						-- A skill that does nothing in this weapon set, before or after, is noise there.
+						if not set or skillDPS(before) > 0 or skillDPS(after) > 0 then
+							first = first or { before = before, after = after }
+							skills[#skills + 1] = {
+								key = tostring(key),
+								index = i,
+								label = labels[key] or groupLabel(group, i),
+								before = skillDPS(before),
+								after = skillDPS(after),
+							}
+						end
+					end
 				end
 			end
+			if not (set and req.autoSkills) then addSkills(wanted) end
+			if set and #skills == 0 then addSkills(topSkills(entries, set, override)) end
 			build.mainSocketGroup = savedMain
+
+			-- PoB's main skill may not work in another set, so its full list uses a skill that does.
+			local lines
+			if set and set ~= activeSet and first then lines = compareLines(first.before, first.after)
+			else lines = compareLines(mainBase, mainOut) end
 
 			slots[#slots + 1] = {
 				slot = slotName,
-				label = slot.label or slotName,
+				label = set and severalSets and ("%s (Set %d)"):format(base, set) or slot.label or slotName,
+				weaponSet = set,
 				replacing = selItem and { name = selItem.name, rarity = selItem.rarity } or nil,
 				core = core,
 				skills = skills,
-				pobLines = compareLines(mainOut),
+				pobLines = lines,
 			}
 		end
 	end
-	table.sort(slots, function(a, b) return a.slot < b.slot end)
+	table.sort(slots, function(a, b)
+		if a.weaponSet ~= b.weaponSet then return (a.weaponSet or 0) < (b.weaponSet or 0) end
+		return a.slot < b.slot
+	end)
 
 	return {
 		item = { name = item.name, base = item.baseName, rarity = item.rarity, type = item.type },

@@ -2,7 +2,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { createInterface } from "node:readline";
-import type { BridgeStatus, CharacterInfo, CompareResult, DefenceInfo, PobConfig, SkillInfo } from "../shared/types";
+import type { BridgeStatus, CharacterInfo, CompareResult, DefenceInfo, PobConfig, SkillInfo, WeaponSetMode } from "../shared/types";
 import { paths } from "./paths";
 
 interface Pending {
@@ -102,9 +102,10 @@ export class PobBridge extends EventEmitter {
     return this.call("config", { config });
   }
 
-  async compare(itemText: string, skills: string[]): Promise<CompareResult> {
+  /** autoSkills: the user picked none, so each weapon set shows its own top skills. */
+  async compare(itemText: string, skills: string[], autoSkills: boolean, weaponSets: WeaponSetMode): Promise<CompareResult> {
     await this.whenReady();
-    return this.call("compare", { itemText, skills });
+    return this.call("compare", { itemText, skills, autoSkills, weaponSets });
   }
 
   private call(cmd: string, args: Record<string, unknown>): Promise<any> {

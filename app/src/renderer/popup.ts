@@ -105,7 +105,9 @@ function renderResult(result: CompareResult, detailed: boolean): void {
   }
   const scores = result.slots.map(slotScore);
   const bestIdx = scores.indexOf(Math.max(...scores));
-  result.slots.forEach((s, i) => root.append(renderSlot(s, detailed, i === bestIdx, result.slots.length > 1)));
+  // Weapon sets use different skills, so their percentages can't be ranked against each other.
+  const comparable = result.slots.length > 1 && result.slots.every((s) => s.weaponSet === result.slots[0].weaponSet);
+  result.slots.forEach((s, i) => root.append(renderSlot(s, detailed, i === bestIdx, comparable)));
   root.append(el("div", "hint", detailed ? "Hold Ctrl to move · Esc to close" : "Hotkey again: full PoB details · Hold Ctrl to move · Esc"));
 }
 

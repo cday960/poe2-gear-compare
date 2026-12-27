@@ -61,9 +61,14 @@ export interface PobLine {
   positive: boolean;
 }
 
+/** Which weapon sets a weapon is compared with: those holding the same type, or all in use. */
+export type WeaponSetMode = "match" | "all";
+
 export interface SlotCompare {
   slot: string;
+  /** Names the weapon set too, if the character uses several: "Weapon 1 (Set 3)". */
   label: string;
+  weaponSet?: number;
   replacing?: { name: string; rarity: string };
   core: StatDelta[];
   skills: SkillDelta[];
@@ -91,6 +96,7 @@ export interface Settings {
   settingsHotkey: Hotkey;
   /** Skill labels to show DPS for. Empty = pick the top skills automatically. */
   selectedSkills: string[];
+  weaponSets: WeaponSetMode;
   /** Path to the file PoB2 writes after each character import. */
   pobCachePath: string;
   /** Only react to the hotkey while Path of Exile 2 is the focused window. */

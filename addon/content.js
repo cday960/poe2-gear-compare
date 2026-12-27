@@ -1,7 +1,10 @@
 // Adds a "Compare" button to each listing and shows the result underneath the item.
 "use strict";
 
-const ROWS = ".resultset .row[data-id], .results .row[data-id]";
+// pathofexile.com/trade2 and pathofexile2.com/trade share this layout. A row only counts once
+// its item is in it, so rows don't need the data-id the first site happens to have.
+const ROWS = ".resultset > .row, .resultset .row[data-id], .results .row[data-id]";
+const ITEM = ".item-popup, .itemPopupContainer";
 
 function el(tag, cls, text) {
   const e = document.createElement(tag);
@@ -97,7 +100,9 @@ function renderAnswer(panel, answer) {
   const scores = result.slots.map(slotScore);
   const best = scores.indexOf(Math.max(...scores));
   const slots = el("div", "pgc-slots");
-  result.slots.forEach((s, i) => slots.append(renderSlot(s, result.slots.length > 1 && i === best)));
+  // Weapon sets use different skills, so their percentages can't be ranked against each other.
+  const comparable = result.slots.length > 1 && result.slots.every((s) => s.weaponSet === result.slots[0].weaponSet);
+  result.slots.forEach((s, i) => slots.append(renderSlot(s, comparable && i === best)));
   panel.append(
     slots,
     el("div", "pgc-foot", `${character.name} · ${character.class} ${character.level} · imported in PoB2 ${ago(importedAt)}`),
@@ -129,7 +134,7 @@ async function onCompare(row, btn) {
 
 // --- buttons ----------------------------------------------------------------------------
 function addButton(row) {
-  if (row.querySelector(".pgc-compare")) return;
+  if (row.querySelector(".pgc-compare") || !row.querySelector(ITEM)) return;
   const btn = button("pgc-btn pgc-compare", "Compare", () => onCompare(row, btn));
   btn.title = "Compare with your equipped item (PoE2 Gear Compare)";
   // Next to "Teleport to Hideout"; if that can't be found, at the end of the price column.

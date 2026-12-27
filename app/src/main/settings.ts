@@ -10,6 +10,7 @@ function defaults(): Settings {
     syncHotkey: { key: "G", ctrl: true, shift: true, alt: false },
     settingsHotkey: { key: "S", ctrl: true, shift: true, alt: false },
     selectedSkills: [],
+    weaponSets: "match",
     pobCachePath: paths.defaultPobCache,
     requireGameFocus: true,
     restoreClipboard: true,

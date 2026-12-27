@@ -14,6 +14,8 @@ rmSync(out, { recursive: true, force: true });
 mkdirSync(join(out, "app"), { recursive: true });
 mkdirSync(join(out, "firefox"), { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const TRADE = "https://www.pathofexile.com/trade2/search/poe2/Test";
+const TRADE_NEW = "https://pathofexile2.com/trade/search/poe2/Test";
 const children = [];
 let failed = 0;
 const check = (name, ok, extra = "") => { console.log(ok ? "PASS" : "FAIL", name, extra); if (!ok) failed++; };
@@ -74,13 +76,15 @@ try {
   ff.on((m) => {
     if (m.method !== "network.beforeRequestSent" || !m.params.isBlocked) return;
     const { request, url } = m.params.request;
-    const isPage = url === "https://www.pathofexile.com/trade2/search/poe2/Test";
+    const isPage = url === TRADE || url === TRADE_NEW;
+    // The second site's rows go without data-id, which the addon must not depend on there.
+    const html = isPage ? readFileSync(join(here, "results.html"), "utf8") : "";
     if (!isPage) outside.push(url);
     void ff.send("network.provideResponse", { request, statusCode: isPage ? 200 : 404, reasonPhrase: "OK",
       headers: [{ name: "Content-Type", value: { type: "string", value: "text/html; charset=utf-8" } }],
-      body: { type: "string", value: isPage ? readFileSync(join(here, "results.html"), "utf8") : "" } }).catch(() => {});
+      body: { type: "string", value: url === TRADE_NEW ? html.replaceAll("data-id=", "data-test=") : html } }).catch(() => {});
   });
-  await ff.send("network.addIntercept", { phases: ["beforeRequestSent"], urlPatterns: [{ type: "pattern", hostname: "www.pathofexile.com" }] });
+  await ff.send("network.addIntercept", { phases: ["beforeRequestSent"], urlPatterns: [{ type: "pattern", hostname: "www.pathofexile.com" }, { type: "pattern", hostname: "pathofexile2.com" }] });
   await ff.send("webExtension.install", { extensionData: { type: "path", path: join(root, "addon") } });
 
   const contexts = async () => (await ff.send("browsingContext.getTree")).contexts;
@@ -91,7 +95,7 @@ try {
   check("setup page opens on install", true);
 
   const trade = (await ff.send("browsingContext.create", { type: "tab" })).context;
-  await ff.send("browsingContext.navigate", { context: trade, url: "https://www.pathofexile.com/trade2/search/poe2/Test", wait: "complete" });
+  await ff.send("browsingContext.navigate", { context: trade, url: TRADE, wait: "complete" });
   await until(() => evalIn(trade, `document.querySelectorAll(".pgc-compare").length === 4`), "4 buttons");
   check("one button per listing, including late ones", true);
   check("button sits beside Teleport", await evalIn(trade, `document.querySelector("[data-id=new] .direct-btn").nextElementSibling.matches(".pgc-compare")`));
@@ -126,6 +130,14 @@ try {
   const text = await evalIn(trade, `${readFileSync(join(root, "addon", "listing.js"), "utf8")}; readListing(document.querySelector("[data-id=armour]"))`);
   check("runes, quality, sockets etc. read correctly", text === readFileSync(join(here, "armour.txt"), "utf8").trim(), text);
   check("that item compares too", /Helmet/.test(await result("armour")));
+
+  const trade2 = (await ff.send("browsingContext.create", { type: "tab" })).context;
+  await ff.send("browsingContext.navigate", { context: trade2, url: TRADE_NEW, wait: "complete" });
+  const onNew = (rest) => `document.querySelector("[data-test=new] ${rest}`;
+  await until(() => evalIn(trade2, onNew(`.pgc-compare")?.click() ?? !!document.querySelector(".pgc-panel")`)), "button on pathofexile2.com").catch(() => {});
+  const n = await until(async () => { const t = await evalIn(trade2, onNew(`.pgc-panel")?.innerText ?? ""`)); return t && !t.startsWith("Comparing") && t; }, "result on pathofexile2.com").catch((e) => e.message);
+  check("pathofexile2.com/trade gives the same answer", n === a, n === a ? "" : n);
+  await shot(trade2, "trade-poe2.png");
   await shot(trade, "trade.png");
   await shot(setup.context, "setup.png");
   await click("new");

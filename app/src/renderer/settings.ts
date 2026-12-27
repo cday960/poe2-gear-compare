@@ -252,6 +252,9 @@ async function init(): Promise<void> {
   const focus = $<HTMLInputElement>("opt-focus");
   const restore = $<HTMLInputElement>("opt-restore");
   const cache = $<HTMLInputElement>("opt-cache");
+  const sets = $<HTMLSelectElement>("weapon-sets");
+  sets.value = settings.weaponSets;
+  sets.addEventListener("change", async () => (settings = await window.api.updateSettings({ weaponSets: sets.value as Settings["weaponSets"] })));
   focus.checked = settings.requireGameFocus;
   restore.checked = settings.restoreClipboard;
   cache.value = settings.pobCachePath;
