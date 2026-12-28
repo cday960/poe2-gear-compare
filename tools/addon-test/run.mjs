@@ -1,18 +1,33 @@
-// End-to-end check of the Firefox addon: real app + real Firefox (throwaway profiles),
+// End-to-end check of the browser addon: real app + real Firefox or Chrome (throwaway profiles),
 // with a mock results page served at the trade site's address. Nothing contacts GGG.
-// Usage (app built, port 47821 free): node tools/addon-test/run.mjs [output-dir]
+// Usage (app built): node tools/addon-test/run.mjs [output-dir] [--chrome]
+// Runs on its own ports, so an overlay in use and the other browser's test don't get in the way.
 import { spawn } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { buildChromeAddon } from "../chrome-addon.mjs";
+import { startChrome } from "./chrome.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "..", "..");
-const out = resolve(process.argv[2] ?? join(tmpdir(), "poe2-addon-test"));
+const useChrome = process.argv.includes("--chrome");
+const out = resolve(process.argv.slice(2).find((a) => !a.startsWith("--")) ?? join(tmpdir(), `poe2-addon-test${useChrome ? "-chrome" : ""}`));
+const PORT = useChrome ? 47823 : 47822;
+const APP_DEBUG = useChrome ? 9335 : 9333;
 rmSync(out, { recursive: true, force: true });
 mkdirSync(join(out, "app"), { recursive: true });
 mkdirSync(join(out, "firefox"), { recursive: true });
+// The addon as shipped, except for the port.
+const addon = join(out, "addon");
+if (useChrome) buildChromeAddon(addon);
+else cpSync(join(root, "addon"), addon, { recursive: true });
+for (const f of ["app-client.js", "manifest.json"]) {
+  const text = readFileSync(join(addon, f), "utf8");
+  if (!text.includes(":47821")) throw new Error(`no port in ${f}`);
+  writeFileSync(join(addon, f), text.replaceAll(":47821", `:${PORT}`));
+}
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const TRADE = "https://www.pathofexile.com/trade2/search/poe2/Test";
 const TRADE_NEW = "https://pathofexile2.com/trade/search/poe2/Test";
@@ -46,56 +61,70 @@ try {
   // --- app
   const electron = join(root, "app", "node_modules", "electron", "dist", "electron.exe");
   writeFileSync(join(out, "app", "settings.json"), "{}");
-  children.push(spawn(electron, [".", `--user-data-dir=${join(out, "app")}`, "--settings", "--remote-debugging-port=9333"], { cwd: join(root, "app"), stdio: "ignore" }));
-  const page = await until(async () => (await (await fetch("http://127.0.0.1:9333/json")).json()).find((t) => /settings\.html/.test(t.url)), "settings window");
+  children.push(spawn(electron, [".", `--user-data-dir=${join(out, "app")}`, "--settings", `--remote-debugging-port=${APP_DEBUG}`], { cwd: join(root, "app"), stdio: "ignore", env: { ...process.env, ADDON_TEST_PORT: String(PORT) } }));
+  const page = await until(async () => (await (await fetch(`http://127.0.0.1:${APP_DEBUG}/json`)).json()).find((t) => /settings\.html/.test(t.url)), "settings window");
   const cdp = await connect(page.webSocketDebuggerUrl);
   const app = async (js) => { const r = await cdp.send("Runtime.evaluate", { expression: js, awaitPromise: true, returnByValue: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description); return r.result.value; };
   await until(() => app(`!!(document.getElementById("addon-on") && document.querySelector("#skills input"))`), "character loaded");
-  const post = (path, headers = {}, body = "{}") => fetch(`http://127.0.0.1:47821${path}`, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body });
+  const post = (path, headers = {}, body = "{}") => fetch(`http://127.0.0.1:${PORT}${path}`, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body });
   check("connection is off by default", await post("/status").then(() => false, () => true));
   await app(`document.getElementById("addon-on").click()`);
   await until(() => app(`!document.getElementById("addon-pair").disabled`), "server on");
 
   // --- it must refuse everyone but a paired extension
-  const ext = "moz-extension://00000000-0000-0000-0000-000000000000";
+  const ext = useChrome ? `chrome-extension://${"a".repeat(32)}` : "moz-extension://00000000-0000-0000-0000-000000000000";
+  check("made-up extension origin refused", (await post("/pair", { Origin: "chrome-extension://example.com" })).status === 403);
   check("web page origin refused", (await post("/pair", { Origin: "https://www.pathofexile.com" })).status === 403);
   check("no origin refused", (await post("/status")).status === 403);
   check("unpaired extension refused", (await post("/compare", { Origin: ext, Authorization: "Bearer nope" })).status === 401);
   check("pairing without a code refused", (await (await post("/pair", { Origin: ext }, `{"code":"000000"}`)).json()).code === "no-code");
 
-  // --- firefox
-  children.push(spawn("C:/Program Files/Mozilla Firefox/firefox.exe", ["--headless", "--no-remote", "--profile", join(out, "firefox"), "--remote-debugging-port", "9334", "--width", "1400", "--height", "1500"], {
-    stdio: "ignore",
-    // Lets the test script the addon's own setup page. Only for this throwaway Firefox.
-    env: { ...process.env, MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: "1" },
-  }));
-  const ff = await until(() => connect("ws://127.0.0.1:9334/session"), "firefox");
-  await ff.send("session.new", { capabilities: {} });
-  await ff.send("session.subscribe", { events: ["network.beforeRequestSent", "browsingContext.contextCreated"] });
   const outside = [];
-  ff.on((m) => {
-    if (m.method !== "network.beforeRequestSent" || !m.params.isBlocked) return;
-    const { request, url } = m.params.request;
-    const isPage = url === TRADE || url === TRADE_NEW;
-    // The second site's rows go without data-id, which the addon must not depend on there.
-    const html = isPage ? readFileSync(join(here, "results.html"), "utf8") : "";
-    if (!isPage) outside.push(url);
-    void ff.send("network.provideResponse", { request, statusCode: isPage ? 200 : 404, reasonPhrase: "OK",
-      headers: [{ name: "Content-Type", value: { type: "string", value: "text/html; charset=utf-8" } }],
-      body: { type: "string", value: url === TRADE_NEW ? html.replaceAll("data-id=", "data-test=") : html } }).catch(() => {});
-  });
-  await ff.send("network.addIntercept", { phases: ["beforeRequestSent"], urlPatterns: [{ type: "pattern", hostname: "www.pathofexile.com" }, { type: "pattern", hostname: "pathofexile2.com" }] });
-  await ff.send("webExtension.install", { extensionData: { type: "path", path: join(root, "addon") } });
+  // The second site's rows go without data-id, which the addon must not depend on there.
+  const pageFor = (url) => {
+    const html = readFileSync(join(here, "results.html"), "utf8");
+    return url === TRADE_NEW ? html.replaceAll("data-id=", "data-test=") : html;
+  };
+  const startFirefox = async () => {
+    children.push(spawn("C:/Program Files/Mozilla Firefox/firefox.exe", ["--headless", "--no-remote", "--profile", join(out, "firefox"), "--remote-debugging-port", "9334", "--width", "1400", "--height", "1500"], {
+      stdio: "ignore",
+      // Lets the test script the addon's own setup page. Only for this throwaway Firefox.
+      env: { ...process.env, MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: "1" },
+    }));
+    const ff = await until(() => connect("ws://127.0.0.1:9334/session"), "firefox");
+    await ff.send("session.new", { capabilities: {} });
+    await ff.send("session.subscribe", { events: ["network.beforeRequestSent", "browsingContext.contextCreated"] });
+    ff.on((m) => {
+      if (m.method !== "network.beforeRequestSent" || !m.params.isBlocked) return;
+      const { request, url } = m.params.request;
+      const isPage = url === TRADE || url === TRADE_NEW;
+      if (!isPage) outside.push(url);
+      void ff.send("network.provideResponse", { request, statusCode: isPage ? 200 : 404, reasonPhrase: "OK",
+        headers: [{ name: "Content-Type", value: { type: "string", value: "text/html; charset=utf-8" } }],
+        body: { type: "string", value: isPage ? pageFor(url) : "" } }).catch(() => {});
+    });
+    await ff.send("network.addIntercept", { phases: ["beforeRequestSent"], urlPatterns: [{ type: "pattern", hostname: "www.pathofexile.com" }, { type: "pattern", hostname: "pathofexile2.com" }] });
+    await ff.send("webExtension.install", { extensionData: { type: "path", path: addon } });
 
-  const contexts = async () => (await ff.send("browsingContext.getTree")).contexts;
-  const evalIn = async (context, js) => { const r = await ff.send("script.evaluate", { expression: js, target: { context }, awaitPromise: true, userActivation: true }); if (r.type === "exception") throw new Error(r.exceptionDetails.text); return r.result.value; };
-  const shot = async (context, name) => writeFileSync(join(out, name), Buffer.from((await ff.send("browsingContext.captureScreenshot", { context, origin: "document" })).data, "base64"));
+    const contexts = async () => (await ff.send("browsingContext.getTree")).contexts;
+    const evalIn = async (context, js) => { const r = await ff.send("script.evaluate", { expression: js, target: { context }, awaitPromise: true, userActivation: true }); if (r.type === "exception") throw new Error(r.exceptionDetails.text); return r.result.value; };
+    const shot = async (context, name) => writeFileSync(join(out, name), Buffer.from((await ff.send("browsingContext.captureScreenshot", { context, origin: "document" })).data, "base64"));
+    const openTab = async (url) => {
+      const { context } = await ff.send("browsingContext.create", { type: "tab" });
+      await ff.send("browsingContext.navigate", { context, url, wait: "complete" });
+      return context;
+    };
+    return { contexts, evalIn, shot, openTab, close: () => ff.send("browser.close") };
+  };
 
-  const setup = await until(async () => (await contexts()).find((c) => /^moz-extension:.*options\.html/.test(c.url)), "setup page opens on install");
+  const { contexts, evalIn, shot, openTab, stopBackground, close } = useChrome
+    ? await startChrome({ out, addon, pages: [TRADE, TRADE_NEW], pageFor, outside, children, check })
+    : await startFirefox();
+
+  const setup = await until(async () => (await contexts()).find((c) => /^(moz|chrome)-extension:.*options\.html/.test(c.url)), "setup page opens on install");
   check("setup page opens on install", true);
 
-  const trade = (await ff.send("browsingContext.create", { type: "tab" })).context;
-  await ff.send("browsingContext.navigate", { context: trade, url: TRADE, wait: "complete" });
+  const trade = await openTab(TRADE);
   await until(() => evalIn(trade, `document.querySelectorAll(".pgc-compare").length === 4`), "4 buttons");
   check("one button per listing, including late ones", true);
   check("button sits beside Teleport", await evalIn(trade, `document.querySelector("[data-id=new] .direct-btn").nextElementSibling.matches(".pgc-compare")`));
@@ -131,8 +160,7 @@ try {
   check("runes, quality, sockets etc. read correctly", text === readFileSync(join(here, "armour.txt"), "utf8").trim(), text);
   check("that item compares too", /Helmet/.test(await result("armour")));
 
-  const trade2 = (await ff.send("browsingContext.create", { type: "tab" })).context;
-  await ff.send("browsingContext.navigate", { context: trade2, url: TRADE_NEW, wait: "complete" });
+  const trade2 = await openTab(TRADE_NEW);
   const onNew = (rest) => `document.querySelector("[data-test=new] ${rest}`;
   await until(() => evalIn(trade2, onNew(`.pgc-compare")?.click() ?? !!document.querySelector(".pgc-panel")`)), "button on pathofexile2.com").catch(() => {});
   const n = await until(async () => { const t = await evalIn(trade2, onNew(`.pgc-panel")?.innerText ?? ""`)); return t && !t.startsWith("Comparing") && t; }, "result on pathofexile2.com").catch((e) => e.message);
@@ -140,6 +168,13 @@ try {
   await shot(trade2, "trade-poe2.png");
   await shot(trade, "trade.png");
   await shot(setup.context, "setup.png");
+  if (useChrome) {
+    const states = await evalIn(setup.context, `Promise.all(["local-network-access", "local-network", "loopback-network"].map((name) => navigator.permissions.query({ name }).then((p) => name + ": " + p.state, () => name + ": unknown"))).then((l) => l.join(", "))`);
+    console.log("  permission to reach this PC:", states);
+    check("the background script can be stopped", await stopBackground());
+    await click("old");
+    check("it wakes up for the next comparison", (await result("old")) === a);
+  }
   await click("new");
   check("second click closes it", (await panel("new")) === "");
 
@@ -151,7 +186,7 @@ try {
   await sleep(300);
   check("switched off: says it can't reach the app", /Can't reach/.test(await result("new")));
   check("no extra requests to the trade site", outside.filter((u) => !/favicon/.test(u)).length === 0, outside.join(" "));
-  void ff.send("browser.close").catch(() => {});
+  void close().catch(() => {});
   await sleep(1500);
 } catch (err) {
   check("test run", false, err.stack);

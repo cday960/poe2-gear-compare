@@ -12,7 +12,86 @@
     <span class="muted"><b id="overlay-key">Esc</b> or click the game to go back</span>
     <button id="overlay-close">Back to game</button>
   </div>
-  <main>
+  <nav class="tabs">
+    <button id="tab-settings" class="on">Settings</button>
+    <button id="tab-upgrades">Find upgrades</button>
+  </nav>
+  <main id="page-upgrades" hidden>
+    <section>
+      <h2>What to look for</h2>
+      <div class="up-form">
+        <label for="up-slot">Replace</label>
+        <select id="up-slot"></select>
+        <label for="up-goal">Improve</label>
+        <select id="up-goal">
+          <option value="damage">Damage</option>
+          <option value="defence">Effective HP</option>
+          <option value="both">Damage and effective HP equally</option>
+        </select>
+        <label for="up-resists">Resistances</label>
+        <select id="up-resists">
+          <option value="keep">Keep each one (extra above the cap can go)</option>
+          <option value="total">Any element, but no less in total</option>
+          <option value="ignore">Ignore, I'll fix them on other gear</option>
+        </select>
+        <label for="up-attributes">Attributes</label>
+        <select id="up-attributes">
+          <option value="need">Keep what my gear and gems need</option>
+          <option value="keep">Keep all of them</option>
+          <option value="ignore">Ignore, I'll fix them on other gear</option>
+        </select>
+        <span id="up-skills-label">Skills</span>
+        <span id="up-skills-row"><span id="up-skills"></span> <button id="up-skills-edit" class="link">change</button></span>
+        <label for="up-affix">Must have</label>
+        <div>
+          <input type="text" id="up-affix" placeholder="Type an affix, e.g. melee skills" autocomplete="off" spellcheck="false">
+          <div id="up-suggest" class="up-suggest" hidden></div>
+          <div id="up-chosen"></div>
+        </div>
+        <label for="up-price">Max price</label>
+        <div class="row up-tight">
+          <input type="number" id="up-price" class="num" min="0" step="any" placeholder="any">
+          <select id="up-currency" aria-label="Currency">
+            <option value="divine">Divine Orbs</option>
+            <option value="exalted">Exalted Orbs</option>
+            <option value="chaos">Chaos Orbs</option>
+          </select>
+        </div>
+        <label for="up-listing">Listings</label>
+        <select id="up-listing">
+          <option value="securable">Instant buyout</option>
+          <option value="available">Instant buyout and in person</option>
+          <option value="online">In person, seller online</option>
+        </select>
+      </div>
+      <div class="row">
+        <button id="up-go" class="primary">Find upgrades</button>
+        <span id="up-status" class="muted" role="status"></span>
+      </div>
+    </section>
+    <section id="up-plan" hidden>
+      <h2>Affixes that help most</h2>
+      <p id="up-weights" class="muted"></p>
+      <p id="up-needs"></p>
+      <div id="up-searches"></div>
+    </section>
+    <section id="up-found" hidden>
+      <h2 id="up-found-title"></h2>
+      <div class="row up-tight">
+        <span id="up-count" class="muted"></span>
+        <button id="up-more" hidden></button>
+        <button id="up-open">Open on trade site</button>
+      </div>
+      <div class="row up-tight">
+        <label><input type="checkbox" id="up-only-usable" checked> Only what I can equip</label>
+        <label><input type="checkbox" id="up-keep-defence"> Without losing effective HP</label>
+        <label><input type="checkbox" id="up-keep-damage"> Without losing damage</label>
+      </div>
+      <div id="up-results"></div>
+    </section>
+    <p class="muted">Prices and listings come from the Path of Exile trade site. This product isn't affiliated with or endorsed by Grinding Gear Games in any way.</p>
+  </main>
+  <main id="page-settings">
     <section>
       <h2>Character</h2>
       <div id="pob-outdated" class="notice" hidden></div>
@@ -92,7 +171,7 @@
 
     <section>
       <h2>Options</h2>
-      <label class="block"><input type="checkbox" id="opt-focus"> Only react while Path of Exile 2 is the active window</label>
+      <label class="block"><input type="checkbox" id="opt-focus"> Only react while Path of Exile 2 is the active window (the Settings hotkey always does)</label>
       <label class="block"><input type="checkbox" id="opt-restore"> Restore my clipboard after grabbing an item</label>
       <div class="row">
         <span>Popup position: <span id="pos-text"></span></span>
@@ -104,7 +183,7 @@
       </label>
     </section>
     <section>
-      <h2>Trade site addon (Firefox)</h2>
+      <h2>Trade site addon (Firefox, Chrome)</h2>
       <label class="block"><input type="checkbox" id="addon-on"> Let the browser addon compare trade listings with my build</label>
       <div id="addon-box" hidden>
         <div class="row">

@@ -1,6 +1,9 @@
 // Adds a "Compare" button to each listing and shows the result underneath the item.
 "use strict";
 
+// Chrome's name for the same API.
+globalThis.browser ??= chrome;
+
 // pathofexile.com/trade2 and pathofexile2.com/trade share this layout. A row only counts once
 // its item is in it, so rows don't need the data-id the first site happens to have.
 const ROWS = ".resultset > .row, .resultset .row[data-id], .results .row[data-id]";

@@ -20,7 +20,8 @@ const MAX_BODY = 32 * 1024;
 const MAX_ITEM_TEXT = 8 * 1024;
 const CODE_TTL_MS = 2 * 60 * 1000;
 const CODE_ATTEMPTS = 5;
-const EXTENSION_ORIGIN = /^moz-extension:\/\/[0-9a-f-]{36}$/i;
+/** Firefox, or Chrome and browsers built on it. */
+const EXTENSION_ORIGIN = /^(moz-extension:\/\/[0-9a-f-]{36}|chrome-extension:\/\/[a-p]{32})$/i;
 
 interface Pairing {
   origin: string;

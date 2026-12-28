@@ -1,9 +1,9 @@
 import "./userdata"; // must stay first
-import { app, BrowserWindow, ipcMain, Menu, nativeImage, screen, Tray } from "electron";
+import { app, BrowserWindow, clipboard, ipcMain, Menu, nativeImage, screen, shell, Tray } from "electron";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { canRebuild, restartApp } from "./restart";
-import type { AddonCompareResponse, AppState, CompareResult, Settings, SkillInfo } from "../shared/types";
+import type { AddonCompareResponse, AppState, CompareResult, Settings, SkillInfo, UpgradeRequest } from "../shared/types";
 import { AddonError, AddonServer } from "./addon-server";
 import { PobBridge } from "./bridge";
 import { CharacterSource } from "./character";
@@ -12,6 +12,7 @@ import { ago, AWAIT_IMPORT_MS, describe, openPoB2, STALE_MS } from "./pob-sync";
 import { pobUpdating, pobVersions, updatePob } from "./pob-update";
 import { Popup } from "./popup";
 import { settings } from "./settings";
+import { createFinder, tradeSearchUrl } from "./trade";
 import { log, logPath } from "./log";
 import { focusWindow, foregroundWindow, foregroundWindowTitle, hwndFromHandle, isGameFocused } from "./win32";
 
@@ -22,6 +23,7 @@ if (!app.requestSingleInstanceLock()) app.quit();
 const bridge = new PobBridge();
 const character = new CharacterSource(bridge, () => ({ resistancePenalty: settings.get().resistancePenalty }));
 const hooks = new InputHooks();
+const finder = createFinder(bridge);
 let popup: Popup;
 let tray: Tray;
 let settingsWin: BrowserWindow | undefined;
@@ -89,7 +91,7 @@ async function compareForAddon(itemText: string): Promise<AddonCompareResponse> 
     throw new AddonError(422, "compare-failed", (err as Error).message);
   }
 }
-const addon = new AddonServer(compareForAddon);
+const addon = new AddonServer(compareForAddon, (!app.isPackaged && Number(process.env.ADDON_TEST_PORT)) || undefined);
 
 async function compareAndShow(itemText: string): Promise<void> {
   if (!character.current) {
@@ -262,17 +264,24 @@ function hideSettingsOverlay(restoreFocus: boolean): void {
   log("settings overlay: hidden", restoreFocus ? "(focus back to game)" : "(game clicked)");
 }
 
-function onSettingsHotkey(): void {
-  if (settingsWin && !settingsWin.isDestroyed() && settingsWin.isVisible() && (settingsOverlay || settingsWin.isFocused())) {
+/** Only in the game, whatever the focus setting says: the overlay takes the keyboard away from other apps. */
+async function onSettingsHotkey(): Promise<void> {
+  const open = settingsWin && !settingsWin.isDestroyed() && settingsWin.isVisible() ? settingsWin : undefined;
+  if (open?.isFocused()) {
+    // A hotkey like Shift+B is also a letter: leave it alone while typing in a text box.
+    const { ctrl, alt } = settings.get().settingsHotkey;
+    const typing = !ctrl && !alt && (await open.webContents.executeJavaScript(`!!document.activeElement?.matches("input:not([type=checkbox]):not([type=radio]), textarea")`));
+    if (typing || open.isDestroyed()) return;
     if (settingsOverlay) hideSettingsOverlay(true);
-    else settingsWin.hide();
+    else open.hide();
     return;
   }
-  if (settings.get().requireGameFocus && !isGameFocused()) {
+  if (!isGameFocused()) {
     log("settings hotkey: ignored, foreground window is", foregroundWindowTitle());
     return;
   }
-  showSettingsOverlay();
+  if (open && settingsOverlay) hideSettingsOverlay(true);
+  else showSettingsOverlay();
 }
 
 /** Open Settings. From the tray it's a normal window; overlay mode is only via the hotkey. */
@@ -319,6 +328,14 @@ function openSettings(normal = true): void {
   });
 }
 
+function openUpgrades(): void {
+  openSettings();
+  const page = settingsWin!.webContents;
+  const show = () => page.send("tab", "upgrades");
+  if (page.isLoading()) page.once("did-finish-load", show);
+  else show();
+}
+
 /** A small gold diamond, drawn in code so there is no icon file to ship yet. */
 function trayIcon(): Electron.NativeImage {
   const size = 32;
@@ -357,6 +374,7 @@ function updateTray(): void {
       { label: `Sync character: ${hotkeyLabel(s.syncHotkey)}`, enabled: false },
       { label: `Settings overlay: ${hotkeyLabel(s.settingsHotkey)}`, enabled: false },
       { type: "separator" },
+      { label: "Find upgrades…", click: () => openUpgrades() },
       { label: "Settings…", click: () => openSettings() },
       { label: "Sync character from PoB2", click: () => void onSync(true) },
       { type: "separator" },
@@ -385,6 +403,37 @@ ipcMain.handle("app:restart", () => restartApp());
 ipcMain.handle("addon:state", () => addon.state());
 ipcMain.handle("addon:pair", () => addon.startPairing());
 ipcMain.handle("addon:unpair", () => addon.unpairAll());
+ipcMain.handle("upgrades:options", () => {
+  if (!character.current) throw new Error(character.lastError ?? "Import your character in Path of Building 2 first.");
+  return bridge.upgradeOptions();
+});
+ipcMain.handle("upgrades:state", () => finder.state);
+ipcMain.handle("upgrades:start", (_e, req: UpgradeRequest) => {
+  const cur = character.current;
+  if (!cur || pobUpdating()) return;
+  void finder.start(req, selectedSkillKeys(cur.skills, settings.get().selectedSkills).keys, cur.character.league);
+});
+ipcMain.handle("upgrades:stop", () => finder.stop());
+ipcMain.handle("upgrades:more", () => {
+  if (character.current && !pobUpdating()) void finder.more();
+});
+ipcMain.handle("upgrades:open", async () => {
+  const id = finder.state.search?.id;
+  if (id && character.current) await shell.openExternal(tradeSearchUrl(character.current.character.league, id));
+});
+ipcMain.handle("upgrades:find", async (_e, listing: string) => {
+  const id = finder.searchIdFor(listing);
+  if (!id || !character.current) return;
+  const url = tradeSearchUrl(character.current.character.league, id);
+  // Tests must not open the real site.
+  if (process.env.TRADE_MOCK_HOST && !app.isPackaged) log("upgrades: would open", url);
+  else await shell.openExternal(url);
+});
+ipcMain.handle("upgrades:whisper", (_e, id: string) => {
+  const whisper = finder.state.results.find((r) => r.id === id)?.whisper;
+  if (whisper) clipboard.writeText(whisper);
+  return !!whisper;
+});
 ipcMain.on("settings:dismiss", () => hideSettingsOverlay(true));
 
 async function restartFromTray(): Promise<void> {
@@ -428,7 +477,7 @@ app.whenReady().then(async () => {
 
   hooks.on("hotkey", (name: HotkeyName) => {
     if (name === "sync") void onSync();
-    else if (name === "settings") onSettingsHotkey();
+    else if (name === "settings") void onSettingsHotkey();
     else void onHotkey();
   });
   hooks.on("escape", () => popup.hide("escape"));
@@ -436,6 +485,7 @@ app.whenReady().then(async () => {
   hooks.on("mouseup", () => popup.onMouseUp());
   hooks.on("mousemove", (p) => popup.onMouseMove(p));
 
+  finder.on("change", (s) => settingsWin?.webContents.send("upgrades", s));
   addon.on("change", () => settingsWin?.webContents.send("addon", addon.state()));
   addon.load();
   addon.setEnabled(settings.get().addonEnabled);
@@ -477,6 +527,7 @@ app.whenReady().then(async () => {
 });
 
 app.on("will-quit", () => {
+  finder.stop();
   hooks.stop();
   addon.setEnabled(false);
   bridge.stop();

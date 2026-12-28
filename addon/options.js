@@ -14,18 +14,18 @@ function show(text, cls = "") {
 async function check() {
   granted = await browser.permissions.contains({ origins });
   allow.hidden = granted;
-  if (!granted) return show("Firefox hasn't given the addon access to every trade site yet.", "bad");
+  if (!granted) return show("The browser hasn't given the addon access to every trade site yet.", "bad");
   const r = await callPaired("/status");
   if (r.ok) show("Connected and paired. You're all set.", "ok");
   else show(r.error, "bad");
 }
 
-/** Must be the first await after a click: Firefox only allows the prompt directly from one. */
+/** Must be the first await after a click: browsers only allow the prompt directly from one. */
 async function askAccess() {
   try {
     granted ||= await browser.permissions.request({ origins });
   } catch (err) {
-    show(`Firefox couldn't ask for access: ${err.message}`, "bad");
+    show(`The browser couldn't ask for access: ${err.message}`, "bad");
     return false;
   }
   if (!granted) show("The addon needs that access to work.", "bad");

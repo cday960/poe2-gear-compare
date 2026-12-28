@@ -2,7 +2,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { createInterface } from "node:readline";
-import type { BridgeStatus, CharacterInfo, CompareResult, DefenceInfo, PobConfig, SkillInfo, WeaponSetMode } from "../shared/types";
+import type { BridgeStatus, CharacterInfo, CompareResult, DefenceInfo, PobConfig, SkillInfo, UpgradeOptions, UpgradePlan, UpgradeRequest, WeaponSetMode } from "../shared/types";
 import { paths } from "./paths";
 
 interface Pending {
@@ -106,6 +106,26 @@ export class PobBridge extends EventEmitter {
   async compare(itemText: string, skills: string[], autoSkills: boolean, weaponSets: WeaponSetMode): Promise<CompareResult> {
     await this.whenReady();
     return this.call("compare", { itemText, skills, autoSkills, weaponSets });
+  }
+
+  // --- upgrade finder (upgrades.lua)
+  async upgradeOptions(): Promise<UpgradeOptions> {
+    await this.whenReady();
+    return this.call("upgradeSlots", {});
+  }
+
+  async upgradePlan(req: UpgradeRequest, skills: string[]): Promise<UpgradePlan> {
+    await this.whenReady();
+    return this.call("upgradePlan", { slot: req.slot, skills, mustHave: req.mustHave, goal: req.goal, resists: req.resists, attributes: req.attributes });
+  }
+
+  /** Works on the plan for a moment. Call until it's done; other requests are answered in between. */
+  upgradeStep(): Promise<any> {
+    return this.call("upgradeStep", {});
+  }
+
+  async rateListings(req: Pick<UpgradeRequest, "slot" | "goal" | "resists" | "attributes">, skills: string[], listings: unknown[]): Promise<any[]> {
+    return (await this.call("rateListings", { slot: req.slot, goal: req.goal, resists: req.resists, attributes: req.attributes, skills, listings })).results;
   }
 
   private call(cmd: string, args: Record<string, unknown>): Promise<any> {

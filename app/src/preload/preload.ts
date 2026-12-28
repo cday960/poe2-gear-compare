@@ -1,6 +1,6 @@
 // Exposes a small, typed API to the renderers. No Node access leaks into the pages.
 import { contextBridge, ipcRenderer } from "electron";
-import type { AddonState, AppState, PopupPayload, Settings, UpdateResult } from "../shared/types";
+import type { AddonState, AppState, PopupPayload, Settings, UpdateResult, UpgradeOptions, UpgradeRequest, UpgradeState } from "../shared/types";
 
 const api = {
   // popup
@@ -27,6 +27,18 @@ const api = {
   onAddon: (cb: (s: AddonState) => void) => ipcRenderer.on("addon", (_e, s) => cb(s)),
   pairAddon: (): Promise<void> => ipcRenderer.invoke("addon:pair"),
   unpairAddons: (): Promise<void> => ipcRenderer.invoke("addon:unpair"),
+
+  // upgrade finder
+  upgradeOptions: (): Promise<UpgradeOptions> => ipcRenderer.invoke("upgrades:options"),
+  upgradeState: (): Promise<UpgradeState> => ipcRenderer.invoke("upgrades:state"),
+  onUpgrades: (cb: (s: UpgradeState) => void) => ipcRenderer.on("upgrades", (_e, s) => cb(s)),
+  startUpgrades: (req: UpgradeRequest): Promise<void> => ipcRenderer.invoke("upgrades:start", req),
+  stopUpgrades: (): Promise<void> => ipcRenderer.invoke("upgrades:stop"),
+  moreUpgrades: (): Promise<void> => ipcRenderer.invoke("upgrades:more"),
+  openUpgradeSearch: (): Promise<void> => ipcRenderer.invoke("upgrades:open"),
+  findUpgrade: (listing: string): Promise<void> => ipcRenderer.invoke("upgrades:find", listing),
+  copyWhisper: (listing: string): Promise<boolean> => ipcRenderer.invoke("upgrades:whisper", listing),
+  onShowTab: (cb: (tab: string) => void) => ipcRenderer.on("tab", (_e, tab) => cb(tab)),
 
   // app
   appInfo: (): Promise<{ version: string; packaged: boolean; canRebuild: boolean }> => ipcRenderer.invoke("app:info"),

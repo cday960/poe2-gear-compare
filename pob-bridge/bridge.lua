@@ -529,6 +529,37 @@ function commands.compare(req)
 end
 
 -- ---------------------------------------------------------------------------
+-- Upgrade finder (upgrades.lua, next to this file)
+-- ---------------------------------------------------------------------------
+local upgradeContext = {
+	json = dkjson,
+	coreStats = CORE_STATS,
+	baseWeaponSlotName = baseWeaponSlotName,
+	parseKey = parseKey,
+	socketGroups = socketGroups,
+	hasActiveSkill = hasActiveSkill,
+	listEntries = listEntries,
+	skillDPS = skillDPS,
+	baseForEntry = baseForEntry,
+	calcEntry = calcEntry,
+	topSkills = topSkills,
+	pasteForSlot = pasteForSlot,
+	calc = function(override) return calcFunc(override) end,
+	requireLoaded = function() if not loaded then error("no character loaded") end end,
+}
+dofile((arg[0]:match("^(.*[/\\])") or "") .. "upgrades.lua")(commands, upgradeContext)
+do
+	-- A plan in progress is about the old character.
+	for _, name in ipairs({ "load", "config" }) do
+		local run = commands[name]
+		commands[name] = function(req)
+			upgradeContext.characterChanged()
+			return run(req)
+		end
+	end
+end
+
+-- ---------------------------------------------------------------------------
 -- Main loop
 -- ---------------------------------------------------------------------------
 local function send(tbl)

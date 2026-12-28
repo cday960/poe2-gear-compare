@@ -1,5 +1,6 @@
 import type { Api } from "../preload/preload";
 import type { AddonState, AppState, Settings } from "../shared/types";
+import { initUpgrades } from "./upgrades";
 
 declare global {
   interface Window { api: Api }
@@ -266,6 +267,7 @@ async function init(): Promise<void> {
   void initRestart();
   void initAddon();
   initOverlay();
+  const upgrades = initUpgrades(() => ({ settings, state }));
 
   const penSel = $<HTMLSelectElement>("pen-select");
   for (const [v, label] of PENALTIES) penSel.append(new Option(label, String(v)));
@@ -309,6 +311,7 @@ async function init(): Promise<void> {
     settings = s;
     renderPosition();
     renderPenalty();
+    upgrades.refresh();
   });
 
   window.api.onState((s) => {
@@ -316,6 +319,7 @@ async function init(): Promise<void> {
     renderStatus();
     renderSkills();
     renderResists();
+    upgrades.refresh();
   });
 
   renderStatus();

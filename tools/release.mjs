@@ -1,24 +1,28 @@
 // Build a shareable release into app/release/<version>/:
 //   PoE2-Gear-Compare-<version>-Setup.exe     installer (recommended)
-//   PoE2-Gear-Compare-<version>-portable.zip  extract-and-run
+//   PoE2-Gear-Compare-<version>-portable.zip  one folder, PoeGearComparison: extract-and-run
 //   PoE2-Gear-Compare-<version>-firefox-addon.zip  trade site addon (unsigned)
-//   SHA256SUMS.txt                            checksums of the three
+//   PoE2-Gear-Compare-<version>-chrome-addon.zip   the same for Chrome: one folder to load
+//   SHA256SUMS.txt                            checksums of the four
 //   RELEASE_NOTES.md                          paste into the GitHub release
 //
 // Usage (in app/):  npm run release            build
 //                   npm run release -- --allow-dirty   build with uncommitted changes
+//                   npm run release -- --folder=<name>   use release/<name>/ instead
 // Bump "version" in app/package.json first for a new release.
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
+import { buildChromeAddon } from "./chrome-addon.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const appDir = join(root, "app");
 const { version } = JSON.parse(readFileSync(join(appDir, "package.json"), "utf8"));
-const outDir = join(appDir, "release", version);
+const folderName = process.argv.find((a) => a.startsWith("--folder="))?.slice(9) || version;
+const outDir = join(appDir, "release", folderName);
 const allowDirty = process.argv.includes("--allow-dirty");
 
 const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
@@ -42,6 +46,15 @@ if (git("tag", "--list", tag) && git("rev-list", "-n", "1", tag) !== git("rev-pa
   fail(`Tag ${tag} already exists on another commit. Bump "version" in app/package.json.`);
 }
 
+// A file that's open elsewhere (7-Zip, say) can't be replaced. Better to know before building.
+for (const f of existsSync(outDir) ? readdirSync(outDir) : []) {
+  try {
+    closeSync(openSync(join(outDir, f), "r+"));
+  } catch (err) {
+    if (err.code === "EBUSY" || err.code === "EPERM") fail(`${f} is open in another program. Close it there, or pass --folder=<name>.`);
+  }
+}
+
 // 2. Build -------------------------------------------------------------------------
 // electron-builder writes into a staging folder in %TEMP%: inside the project, freshly
 // extracted exe files get locked (indexing/antivirus/Explorer) while electron-builder is
@@ -62,6 +75,7 @@ const setup = `PoE2-Gear-Compare-${version}-Setup.exe`;
 const portable = `PoE2-Gear-Compare-${version}-portable.zip`;
 for (const f of [setup, portable]) if (!existsSync(join(staging, f))) fail(`expected ${f} was not built`);
 const addon = `PoE2-Gear-Compare-${version}-firefox-addon.zip`;
+const chromeAddon = `PoE2-Gear-Compare-${version}-chrome-addon.zip`;
 const tryRm = (p) => {
   try {
     rmSync(p, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
@@ -71,7 +85,7 @@ const tryRm = (p) => {
   }
 };
 mkdirSync(outDir, { recursive: true });
-for (const f of [setup, portable, addon, "SHA256SUMS.txt", "RELEASE_NOTES.md"]) tryRm(join(outDir, f));
+for (const f of [setup, portable, addon, chromeAddon, "SHA256SUMS.txt", "RELEASE_NOTES.md"]) tryRm(join(outDir, f));
 const move = (from, to) => {
   try {
     renameSync(from, to);
@@ -81,13 +95,23 @@ const move = (from, to) => {
   }
 };
 move(join(staging, setup), join(outDir, setup));
-move(join(staging, portable), join(outDir, portable));
+// electron-builder puts the files at the top level of its zip. Pack them again inside one folder,
+// so extracting never scatters them.
+const folder = "PoeGearComparison";
+const zipTool = join(appDir, "node_modules", "electron-winstaller", "vendor", "7z-x64.exe");
+execFileSync(zipTool, ["x", "-y", `-o${join(staging, folder)}`, join(staging, portable)], { stdio: "ignore" });
+execFileSync(zipTool, ["a", "-tzip", "-mx=7", join(staging, "packed.zip"), folder], { cwd: staging, stdio: "ignore" });
+move(join(staging, "packed.zip"), join(outDir, portable));
 // manifest.json has to sit at the top level of the zip.
 const psQuote = (s) => `'${s.replaceAll("'", "''")}'`;
 execFileSync("powershell.exe", [
   "-NoProfile", "-Command",
   `Compress-Archive -Path ${psQuote(join(root, "addon", "*"))} -DestinationPath ${psQuote(join(outDir, addon))} -ErrorAction Stop`,
 ]);
+// Chrome loads a folder, so this zip has one in it.
+const chromeFolder = "PoeGearCompareChromeAddon";
+buildChromeAddon(join(staging, chromeFolder));
+execFileSync(zipTool, ["a", "-tzip", join(outDir, chromeAddon), chromeFolder], { cwd: staging, stdio: "ignore" });
 // The unpacked folder stays out of the project (test the Setup.exe or zip instead).
 tryRm(staging);
 // Leftovers from older layouts: unpacked builds, auto-update metadata, builder debug files.
@@ -98,7 +122,7 @@ for (const d of readdirSync(join(appDir, "release"))) if (d.startsWith(".staging
 
 // 4. Checksums + notes -----------------------------------------------------------------
 const sha = (f) => createHash("sha256").update(readFileSync(join(outDir, f))).digest("hex");
-writeFileSync(join(outDir, "SHA256SUMS.txt"), [setup, portable, addon].map((f) => `${sha(f)}  ${f}`).join("\n") + "\n");
+writeFileSync(join(outDir, "SHA256SUMS.txt"), [setup, portable, addon, chromeAddon].map((f) => `${sha(f)}  ${f}`).join("\n") + "\n");
 
 let prevTag = "";
 try {
@@ -123,8 +147,8 @@ against what you have equipped, calculated by Path of Building 2 (engine v${pobV
 
 ### Download
 - **${setup}** (${mb(setup)}): installer, recommended
-- **${portable}** (${mb(portable)}): no install, extract the whole folder and run \`PoE2 Gear Compare.exe\`
-- **${addon}**: optional Firefox addon that adds a Compare button to pathofexile.com/trade2 and pathofexile2.com/trade (setup below)
+- **${portable}** (${mb(portable)}): no install, extract it and run \`PoE2 Gear Compare.exe\` in the \`PoeGearComparison\` folder
+- **${addon}** or **${chromeAddon}**: optional browser addon that adds a Compare button to pathofexile.com/trade2 and pathofexile2.com/trade (setup below)
 
 Windows may show "Windows protected your PC" because the app isn't code-signed: **More info → Run anyway**.
 
@@ -133,11 +157,13 @@ Windows may show "Windows protected your PC" because the app isn't code-signed: 
 2. In PoB2: **Import/Export Build** → log in → pick your character → **Import**. The overlay reads that import; it never logs in to your account itself.
 3. Start PoE2 Gear Compare: it sits in the system tray (gold diamond). Click it for Settings.
 
-### Trade site addon (Firefox)
-1. In Firefox, open \`about:debugging#/runtime/this-firefox\` → **Load Temporary Add-on…** → pick the addon zip.
+### Trade site addon
+1. Load it in your browser:
+   - **Firefox:** open \`about:debugging#/runtime/this-firefox\` → **Load Temporary Add-on…** → pick the Firefox addon zip.
+   - **Chrome:** extract the Chrome addon zip somewhere it can stay, open \`chrome://extensions\`, switch on **Developer mode** → **Load unpacked** → pick the \`${chromeFolder}\` folder. Reload any trade page that's already open.
 2. In the app's Settings, under **Trade site addon**, tick the box and click **Pair addon**, then type the code into the addon's setup page.
 
-The addon isn't signed by Mozilla yet, so Firefox removes it when it closes.
+The addon isn't signed by Mozilla yet, so Firefox removes it when it closes. Chrome keeps it as long as the folder stays where it is.
 
 ### Hotkeys
 | | |
@@ -165,5 +191,6 @@ console.log(`
     ${setup}  (${mb(setup)})
     ${portable}  (${mb(portable)})
     ${addon}
+    ${chromeAddon}
     SHA256SUMS.txt
   Release text: RELEASE_NOTES.md${dirty ? "\n  ⚠ built with uncommitted changes (--allow-dirty)" : ""}`);

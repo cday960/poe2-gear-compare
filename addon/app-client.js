@@ -2,6 +2,9 @@
 // load this: the pairing token never reaches the trade page.
 "use strict";
 
+// Chrome's name for the same API.
+globalThis.browser ??= chrome;
+
 const APP_URL = "http://127.0.0.1:47821";
 
 async function callApp(path, body = {}, token) {
@@ -11,7 +14,8 @@ async function callApp(path, body = {}, token) {
       method: "POST",
       headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(35_000),
+      // Chrome stops a background script that waits 30 s for an answer.
+      signal: AbortSignal.timeout(28_000),
     });
   } catch (err) {
     if (err.name === "TimeoutError") return { ok: false, code: "timeout", error: "The app took too long to answer." };

@@ -59,3 +59,32 @@ input[type="number"] {
 .notice { margin: 4px 0 10px; padding: 8px 10px; background: #2a2116; border: 1px solid #6b5326; border-radius: 4px; font-size: 12px; }
 .notice[hidden] { display: none; }
 .notice b { color: #e8c477; font-weight: 600; }
+
+.tabs { display: flex; gap: 4px; padding: 10px 16px 0; }
+.tabs button { background: none; border: none; border-bottom: 2px solid transparent; border-radius: 0; color: var(--muted); }
+.tabs button.on { color: var(--accent); border-bottom-color: var(--accent); }
+main[hidden], section[hidden] { display: none; }
+button.primary { background: #4a3a1e; border-color: var(--accent); color: #f3e3c0; font-weight: 600; }
+button.link { background: none; border: none; padding: 0; color: var(--accent); text-decoration: underline; }
+.good { color: var(--ok); }
+.bad { color: var(--bad); }
+.up-form { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: 8px 10px; align-items: baseline; }
+.up-form select, .up-form input[type="text"] { width: 100%; }
+.up-form .up-tight select { width: auto; }
+.up-tight { margin-top: 0; }
+.up-suggest { border: 1px solid var(--border); border-radius: 4px; margin-top: 2px; padding: 2px; background: #0f0d0b; }
+.up-suggest[hidden] { display: none; }
+.up-suggest button { display: flex; justify-content: space-between; gap: 10px; width: 100%; text-align: left; background: none; border: none; }
+.up-suggest button:hover, .up-suggest button:focus { background: #2a241d; }
+.up-chip { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.up-chip > span:first-child { flex: 1; }
+.up-search { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 0; border-top: 1px solid var(--border); }
+.up-search > div { flex: 1; }
+.up-search > span { white-space: nowrap; }
+.up-card { border-top: 1px solid var(--border); padding: 10px 0; }
+.up-head, .up-skill { display: flex; justify-content: space-between; gap: 10px; }
+.up-head > b { font-size: 15px; }
+.up-changes { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 12px; }
+.up-card summary { color: var(--muted); cursor: pointer; font-size: 12px; }
+.up-card details { margin: 4px 0 6px; }
+.up-form [hidden] { display: none; }

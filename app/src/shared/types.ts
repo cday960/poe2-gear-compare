@@ -160,3 +160,128 @@ export interface AppState {
 export type PopupPayload =
   | { kind: "result"; result: CompareResult; detailed: boolean; selectedSkills: string[] }
   | { kind: "message"; title: string; text: string; tone: "info" | "error" };
+
+// ---------------------------------------------------------------------------
+// Upgrade finder
+// ---------------------------------------------------------------------------
+export interface UpgradeSlot {
+  slot: string;
+  label: string;
+  weaponSet?: number;
+  item: string;
+  type: string;
+  /** Key into UpgradeOptions.affixes. */
+  category: string;
+}
+
+export interface UpgradeAffix {
+  /** Trade site stat id. */
+  id: string;
+  text: string;
+  min: number;
+  max: number;
+}
+
+export interface UpgradeOptions {
+  slots: UpgradeSlot[];
+  affixes: Record<string, UpgradeAffix[]>;
+}
+
+export type UpgradeGoal = "damage" | "defence" | "both";
+/** "keep": none may drop (above the cap doesn't count). "total": the elements may be swapped around. */
+export type ResistMode = "keep" | "total" | "ignore";
+
+/** "need": what other gear and gems need, with every weapon set. "keep": none may drop. */
+export type AttributeMode = "need" | "keep" | "ignore";
+
+export interface UpgradeRequest {
+  slot: string;
+  goal: UpgradeGoal;
+  resists: ResistMode;
+  attributes: AttributeMode;
+  mustHave: Array<{ id: string; min: number }>;
+  maxPrice?: number;
+  currency: string;
+  /** Trade site's listing status: "securable" = instant buyout, "available" = also in person. */
+  listing: "securable" | "available" | "online";
+}
+
+export interface UpgradeSet {
+  affixes: string[];
+  stats: Array<{ id: string; text: string; value: number; /** Must-have, with its minimum. */ required?: number }>;
+  /** Ratio for the goal (DPS over the skills, effective HP, or the average of both): 1.2 = 20% more. */
+  score: number;
+}
+
+export interface UpgradePlan {
+  skills: string[];
+  keys: string[];
+  query: string;
+  category: string;
+  level: number;
+  limits: { str: number; dex: number; int: number };
+  /** Resistances and attributes the item has to bring, as trade site totals. */
+  needs: Array<{ id: string; text: string; min: number }>;
+  current: string;
+  sets: UpgradeSet[];
+  weights: Array<{ id: string; text: string; weight: number; gain: number }>;
+}
+
+/** The one trade site search of a run. */
+export interface UpgradeSearch {
+  /** Trade site's id for the search, to open it in the browser. */
+  id: string;
+  total: number;
+  looked: number;
+  /** Listings the site named that haven't been looked at. */
+  left: number;
+}
+
+export interface UpgradeResult {
+  id: string;
+  name: string;
+  base: string;
+  /** Exact base type, as the trade site names it. */
+  type: string;
+  rarity: string;
+  price?: { amount: number; currency: string };
+  seller: string;
+  online: boolean;
+  whisper?: string;
+  corrupted: boolean;
+  implicits: string[];
+  mods: string[];
+  /** For the goal; damage and defence are the two parts it's made of. */
+  score: number;
+  damage: number;
+  defence: number;
+  /** after: with resistances evened out over the other gear, unless they're to be kept. now: without that. */
+  ehp: { before: number; after: number; now: number };
+  /** Uncapped. net: fire + cold + lightning. kept: as the search asked. */
+  resists: { kept: boolean; net: number; changes: Array<{ label: string; change: number }> };
+  skills: SkillDelta[];
+  core: StatDelta[];
+  /** Attributes the character would be short of, with the weapon set where it's worst. */
+  missing: Array<{ attr: string; short: number; set?: number }>;
+  attributesKept: boolean;
+  /** Required level, if above the character's. */
+  level?: number;
+}
+
+export interface UpgradeState {
+  status: "idle" | "running" | "done" | "error";
+  message: string;
+  /** Waiting for the trade site's rate limit until this time. */
+  waitUntil?: number;
+  skills?: string[];
+  current?: string;
+  goal?: UpgradeGoal;
+  resists?: ResistMode;
+  attributes?: AttributeMode;
+  needs?: UpgradePlan["needs"];
+  weights?: Array<{ text: string; gain: number }>;
+  /** Best affix combinations. */
+  sets: Array<{ affixes: string[]; predicted: number }>;
+  search?: UpgradeSearch;
+  results: UpgradeResult[];
+}

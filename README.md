@@ -24,22 +24,40 @@ calculation engine, run headless.
 
 All of them can be changed in Settings. Weapons and off-hand items are compared with the weapon
 sets that use the same type (or every set, if none does); Settings can show every set instead.
-Each set is calculated with its own passives and its own top skills. The overlay never talks to GGG itself: it only reads what
-PoB2 imported.
+Each set is calculated with its own passives and its own top skills. Comparing never
+contacts GGG: it only reads what PoB2 imported.
 
-## Trade site addon (Firefox)
+## Find upgrades
+
+The **Find upgrades** tab in Settings (also in the tray menu) searches the trade site for items
+that raise your damage, effective HP or both, with choices for resistances, attributes, must-have
+affixes and price. PoB scores the affixes and combinations the item type can have, then calculates
+every listing found with your character.
+
+It uses the trade site's own search, without logging in. That isn't an official API and could
+stop working. A run is one to three searches, then up to 100 listings, ten at a time. The app
+stays under the site's rate limits and stops when the site asks it to wait.
+
+## Trade site addon (Firefox, Chrome)
 
 **addon/** puts a **Compare** button on each listing at pathofexile.com/trade2 and
 pathofexile2.com/trade, beside "Teleport to Hideout". It shows the same comparison as the
 in-game popup, under the item. The overlay app must be running.
 
-1. In Firefox, open `about:debugging#/runtime/this-firefox`, click **Load Temporary
-   Add-on…** and pick `addon/manifest.json`. A setup page opens.
+1. Load it, and a setup page opens:
+   - **Firefox:** open `about:debugging#/runtime/this-firefox`, click **Load Temporary
+     Add-on…** and pick `addon/manifest.json`.
+   - **Chrome:** run `node tools/chrome-addon.mjs`, open `chrome://extensions`, switch on
+     **Developer mode**, click **Load unpacked** and pick `app/dist/chrome-addon`. (Or extract
+     the release's chrome-addon zip and pick its folder.) Reload trade pages that were open.
 2. In the app's Settings, under **Trade site addon**, tick the box and click **Pair addon**.
 3. Type the 6-digit code into the setup page.
 
 If a new version of the addon supports another site, Firefox withholds access to it: the setup
 page opens again, and **Allow access** fixes it.
+
+Chrome keeps the addon as long as its folder stays where it is. Both browsers run the same code;
+`tools/chrome-addon.mjs` only changes the manifest.
 
 A temporary addon is removed when Firefox closes. To install it permanently (or share it),
 Mozilla has to sign it: zip the *contents* of `addon/` and upload it at
@@ -79,7 +97,8 @@ npm run release   # shareable release -> app/release/<version>/
 |---|---|
 | `PoE2-Gear-Compare-<version>-Setup.exe` | installer (recommended for friends) |
 | `PoE2-Gear-Compare-<version>-portable.zip` | extract and run, no install |
-| `PoE2-Gear-Compare-<version>-firefox-addon.zip` | the trade site addon (unsigned) |
+| `PoE2-Gear-Compare-<version>-firefox-addon.zip` | the trade site addon for Firefox (unsigned) |
+| `PoE2-Gear-Compare-<version>-chrome-addon.zip` | the same for Chrome (a folder for **Load unpacked**) |
 | `SHA256SUMS.txt` | checksums |
 | `RELEASE_NOTES.md` | text for the GitHub release (install steps, hotkeys, changes since the last tag) |
 
@@ -116,7 +135,9 @@ into `vendor/`. The one thing it downloads is two small headless stubs from PoB'
 | `npm start` | Build and run the overlay |
 | `npm run typecheck` | TypeScript check |
 | `npm run sync-pob` | Sync the PoB2 copy after a PoB update |
-| `node ../tools/addon-test/run.mjs` | Test the addon in a throwaway Firefox with a mock trade page (build first; turn the addon option off in, or quit, a running overlay) |
+| `node ../tools/addon-test/run.mjs` | Test the addon in a throwaway Firefox (`--chrome`: Chrome) with a mock trade page (build first) |
+| `node ../tools/upgrade-test/run.mjs` | Test Find upgrades against a mock trade site (`--defence`: armour and jewellery) |
+| `node ../tools/upgrade-test/limits.mjs` | Test the rate limiter |
 | `npm run dist` | Build the exe (folder) into `release/` |
 | `node ../pob-bridge/try.mjs ../pob-bridge/test-items/helmet.txt 5` | Compare an item from the command line |
 

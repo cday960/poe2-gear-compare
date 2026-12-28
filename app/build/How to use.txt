@@ -38,11 +38,14 @@ SETTINGS (tray icon -> Settings)
 - When Path of Building 2 updates, Settings shows an "Update to ..." button. Click it so the
   overlay calculates with the same version.
 
-TRADE SITE ADDON (Firefox, optional)
+TRADE SITE ADDON (Firefox or Chrome, optional)
 - Adds a Compare button to listings on pathofexile.com/trade2 and pathofexile2.com/trade.
   The app must be running.
-- Open about:debugging#/runtime/this-firefox in Firefox, click "Load Temporary Add-on..."
+- Firefox: open about:debugging#/runtime/this-firefox, click "Load Temporary Add-on..."
   and pick the firefox-addon zip from the release page. Firefox removes it when it closes.
+- Chrome: extract the chrome-addon zip somewhere it can stay. Open chrome://extensions, switch
+  on Developer mode, click "Load unpacked" and pick the PoeGearCompareChromeAddon folder.
+  Reload any trade page that's already open.
 - In Settings, tick the box under "Trade site addon", click "Pair addon", and type the code
   into the addon's setup page.
 

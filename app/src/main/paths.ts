@@ -53,6 +53,10 @@ export const paths = {
   get addonPairingsFile() {
     return join(app.getPath("userData"), "addon-pairings.json");
   },
+  /** Recent requests to the trade site, so a restart doesn't forget its rate limits. */
+  get tradeLimitsFile() {
+    return join(app.getPath("userData"), "trade-limits.json");
+  },
   get defaultPobCache() {
     return join(app.getPath("appData"), "Path of Building Community (PoE2)", "poe_api_response.json");
   },
