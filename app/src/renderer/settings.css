@@ -26,7 +26,7 @@ button {
   background: #2a241d; color: var(--text); border: 1px solid #5a4a36; border-radius: 4px; padding: 4px 12px; font: inherit; cursor: pointer;
 }
 button:hover { border-color: var(--accent); }
-input[type="checkbox"] { accent-color: var(--accent); }
+input[type="radio"], input[type="checkbox"] { accent-color: var(--accent); }
 
 .status { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; }
 .status .k { color: var(--muted); }
@@ -78,12 +78,17 @@ button.link { background: none; border: none; padding: 0; color: var(--accent); 
 .up-suggest button:hover, .up-suggest button:focus { background: #2a241d; }
 .up-chip { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
 .up-chip > span:first-child { flex: 1; }
-.up-search { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 0; border-top: 1px solid var(--border); }
-.up-search > div { flex: 1; }
-.up-search > span { white-space: nowrap; }
+.up-search { padding: 6px 0; border-top: 1px solid var(--border); }
+.up-search label { display: flex; align-items: baseline; gap: 8px; cursor: pointer; }
+.up-search label > span { flex: 1; }
+.up-picks { margin: 4px 0 2px 24px; }
+.up-picks label { padding: 2px 0; }
+.up-picks .off { color: var(--muted); text-decoration: line-through; }
 .up-card { border-top: 1px solid var(--border); padding: 10px 0; }
 .up-head, .up-skill { display: flex; justify-content: space-between; gap: 10px; }
 .up-head > b { font-size: 15px; }
+.up-unique { color: #d0712f; }
+.up-magic { color: #8f8fff; }
 .up-changes { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 12px; }
 .up-card summary { color: var(--muted); cursor: pointer; font-size: 12px; }
 .up-card details { margin: 4px 0 6px; }

@@ -34,12 +34,24 @@ that raise your damage, effective HP or both, with choices for resistances, attr
 affixes and price. PoB scores the affixes and combinations the item type can have, then calculates
 every listing found with your character.
 
+Under "Affixes that help most", pick another combination or untick affixes, then press
+**Search with these**. That helps when nothing is for sale: some affixes are rare.
+
+**Rarity** starts at any. To compare copies of one unique, pick it under **Unique**: PoB ranks every
+copy found, also those that aren't better than your item.
+
 Weapon slots can also be searched for another item type, and every slot for one base or, for
-sceptres, staves, wands and the like, for the skill the base grants.
+sceptres, staves, wands and the like, for the skill the base grants. **Armour type** limits armour
+to armour, evasion, energy shield or a mix of them.
+
+**Max price** in one currency leaves out items priced in any other; that's how the trade site works.
+Choose "Exalted Orbs' worth, any currency" to include them all.
 
 It uses the trade site's own search, without logging in. That isn't an official API and could
-stop working. A run is one to three searches, then up to 50 listings (all the site names), ten at a time. The app
-stays under the site's rate limits and stops when the site asks it to wait.
+stop working. The site names only the 50 cheapest items per search. So when it finds a lot, the app asks for better
+affixes until a shortlist is left, then checks items across your whole price range (50, 100 or 200 of
+them, ten per request), not just the cheapest. The app stays under the site's rate limits, which is what the waiting is for: PoB needs far
+less time. It stops when the site asks it to wait.
 
 ## Trade site addon (Firefox, Chrome)
 

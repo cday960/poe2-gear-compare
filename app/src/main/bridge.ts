@@ -2,7 +2,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { createInterface } from "node:readline";
-import type { BridgeStatus, CharacterInfo, CompareResult, DefenceInfo, PobConfig, SkillInfo, UpgradeOptions, UpgradePlan, UpgradeRequest, WeaponSetMode } from "../shared/types";
+import type { BridgeStatus, CharacterInfo, CompareResult, DefenceInfo, PobConfig, SkillInfo, UpgradeChoice, UpgradeOptions, UpgradePlan, UpgradeRequest, WeaponSetMode } from "../shared/types";
 import { paths } from "./paths";
 
 interface Pending {
@@ -116,7 +116,13 @@ export class PobBridge extends EventEmitter {
 
   async upgradePlan(req: UpgradeRequest, skills: string[]): Promise<UpgradePlan> {
     await this.whenReady();
-    return this.call("upgradePlan", { slot: req.slot, itemType: req.itemType, base: req.base, grants: req.grants, skills, mustHave: req.mustHave, goal: req.goal, resists: req.resists, attributes: req.attributes });
+    return this.call("upgradePlan", { slot: req.slot, itemType: req.itemType, base: req.base, grants: req.grants, defences: req.defences, rarity: req.rarity, unique: req.unique, skills, mustHave: req.mustHave, goal: req.goal, resists: req.resists, attributes: req.attributes });
+  }
+
+  /** Starts on the search for another choice of affixes from the last plan. Then upgradeStep. */
+  async upgradeRefine(choice: UpgradeChoice): Promise<void> {
+    await this.whenReady();
+    await this.call("upgradeRefine", { set: choice.set + 1, off: choice.off.map((i) => i + 1) });
   }
 
   /** Works on the plan for a moment. Call until it's done; other requests are answered in between. */
@@ -124,8 +130,8 @@ export class PobBridge extends EventEmitter {
     return this.call("upgradeStep", {});
   }
 
-  async rateListings(req: Pick<UpgradeRequest, "slot" | "goal" | "resists" | "attributes">, skills: string[], listings: unknown[]): Promise<any[]> {
-    return (await this.call("rateListings", { slot: req.slot, goal: req.goal, resists: req.resists, attributes: req.attributes, skills, listings })).results;
+  async rateListings(req: Pick<UpgradeRequest, "slot" | "goal" | "resists" | "attributes" | "defences">, skills: string[], listings: unknown[]): Promise<any[]> {
+    return (await this.call("rateListings", { slot: req.slot, goal: req.goal, resists: req.resists, attributes: req.attributes, defences: req.defences, skills, listings })).results;
   }
 
   private call(cmd: string, args: Record<string, unknown>): Promise<any> {

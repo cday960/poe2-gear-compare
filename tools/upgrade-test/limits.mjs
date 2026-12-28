@@ -2,9 +2,12 @@
 //   node tools/upgrade-test/limits.mjs
 import { createRequire } from "node:module";
 import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { constants, setPriority, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+
+// Whatever you're doing (playing) goes first. Programs started from here inherit this.
+setPriority(constants.priority.PRIORITY_BELOW_NORMAL);
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const { buildSync } = createRequire(join(root, "app", "package.json"))("esbuild");
@@ -127,6 +130,25 @@ try {
     const waiting = t.search(stop.signal);
     setTimeout(() => stop.abort(), 100);
     check("stopping while waiting sends nothing", (await waiting).code === "stopped" && t.calls.length === 1);
+  }
+
+  // What's asked for when there's too much for sale. Each step has to find fewer items, never others.
+  {
+    const { levels, buildSearch } = await load("query");
+    const stat = (id, min) => ({ id, text: id, min });
+    const weights = ["a", "b", "c", "d", "e"].map((id, i) => ({ id, text: `${id} name`, gain: 0.05 - i / 100, weight: 0.5 - i / 10 }));
+    const base = { sets: [], needs: [], limits: { str: 100, dex: 100, int: 100 }, level: 80, query: "weapon.twosword", weights };
+    const req = { listing: "securable", rarity: "any", mustHave: [], attributes: "need" };
+    const focus = (roll, any) => ({ roll, score: 1.1, core: [stat("a", 10 * roll)], any: any.map((id) => stat(id, 10 * roll)) });
+    const counts = (plan, simple) => levels(plan).map((l) => buildSearch(plan, req, l, simple).query.stats.filter((g) => g.type === "count").map((g) => g.value.min).join("+"));
+    const best = { ...base, focus: focus(1, ["b"]) };
+    check("very good gear: narrows by other affixes", counts(best).join(" ") === "1 1+1 1+2", counts(best).join(" "));
+    const last = buildSearch(best, req, levels(best).at(-1)).query.stats;
+    check("those are other ones, at a decent roll", last.length === 3 && last[2].filters.map((f) => f.id).join("") === "cde" && last[2].filters.every((f) => f.value.min === 60), JSON.stringify(last[2]));
+    check("but not unticked ones", !JSON.stringify(buildSearch({ ...best, off: ["c name"] }, req, { focus: best.focus, any: 1, more: 1 })).includes('"c"'));
+    const weak = { ...base, focus: focus(0.6, ["b", "c", "d"]), strict: focus(0.8, ["b", "c", "d"]), top: focus(1, ["b", "c", "d"]) };
+    check("weak gear: better rolls first, then more affixes", counts(weak).join(" ") === "1 1 2 2 3", counts(weak).join(" "));
+    check("a search for one unique has nothing to narrow", levels({ ...base, weights: [] }).length === 1);
   }
 } catch (err) {
   check("test run", false, err.stack);

@@ -1,11 +1,15 @@
 // Checks the upgrade finder's item type and base choices, and that rating a listing matches really
 // equipping it: granted skills come, go and change level, and a sceptre keeps the off-hand.
 //   node pob-bridge/test-sceptres.mjs
+import { constants, setPriority } from "node:os";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { character, item, listing, sceptre, shield } from "./sceptre-character.mjs";
+
+// Whatever you're doing (playing) goes first. Programs started from here inherit this.
+setPriority(constants.priority.PRIORITY_BELOW_NORMAL);
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^LUA_(C?PATH|INIT)/i.test(k)));

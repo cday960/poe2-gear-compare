@@ -4,11 +4,14 @@
 // Runs on its own ports, so an overlay in use and the other browser's test don't get in the way.
 import { spawn } from "node:child_process";
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { constants, setPriority, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildChromeAddon } from "../chrome-addon.mjs";
 import { startChrome } from "./chrome.mjs";
+
+// Whatever you're doing (playing) goes first. Programs started from here inherit this.
+setPriority(constants.priority.PRIORITY_BELOW_NORMAL);
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "..", "..");
@@ -61,7 +64,7 @@ try {
   // --- app
   const electron = join(root, "app", "node_modules", "electron", "dist", "electron.exe");
   writeFileSync(join(out, "app", "settings.json"), "{}");
-  children.push(spawn(electron, [".", `--user-data-dir=${join(out, "app")}`, "--settings", `--remote-debugging-port=${APP_DEBUG}`], { cwd: join(root, "app"), stdio: "ignore", env: { ...process.env, ADDON_TEST_PORT: String(PORT) } }));
+  children.push(spawn(electron, [".", `--user-data-dir=${join(out, "app")}`, "--background", "--settings", `--remote-debugging-port=${APP_DEBUG}`], { cwd: join(root, "app"), stdio: "ignore", env: { ...process.env, ADDON_TEST_PORT: String(PORT) } }));
   const page = await until(async () => (await (await fetch(`http://127.0.0.1:${APP_DEBUG}/json`)).json()).find((t) => /settings\.html/.test(t.url)), "settings window");
   const cdp = await connect(page.webSocketDebuggerUrl);
   const app = async (js) => { const r = await cdp.send("Runtime.evaluate", { expression: js, awaitPromise: true, returnByValue: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description); return r.result.value; };

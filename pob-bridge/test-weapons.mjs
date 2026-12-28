@@ -2,11 +2,15 @@
 // each weapon set calculated on its own.
 //   node pob-bridge/test-weapons.mjs [bridge.lua]
 // Uses the character PoB2 last imported, with its weapons replaced by made-up ones.
+import { constants, setPriority } from "node:os";
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+
+// Whatever you're doing (playing) goes first. Programs started from here inherit this.
+setPriority(constants.priority.PRIORITY_BELOW_NORMAL);
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const bridge = resolve(process.argv[2] ?? join(root, "pob-bridge", "bridge.lua"));

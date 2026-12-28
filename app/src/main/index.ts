@@ -3,7 +3,7 @@ import { app, BrowserWindow, clipboard, ipcMain, Menu, nativeImage, screen, shel
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { canRebuild, restartApp } from "./restart";
-import type { AddonCompareResponse, AppState, CompareResult, Settings, SkillInfo, UpgradeRequest } from "../shared/types";
+import type { AddonCompareResponse, AppState, CompareResult, Settings, SkillInfo, UpgradeChoice, UpgradeMarket, UpgradeRequest } from "../shared/types";
 import { AddonError, AddonServer } from "./addon-server";
 import { PobBridge } from "./bridge";
 import { CharacterSource } from "./character";
@@ -19,6 +19,9 @@ import { focusWindow, foregroundWindow, foregroundWindowTitle, hwndFromHandle, i
 const POB_FOCUSED = /Path of Building \(PoE2\)\s*$/;
 
 if (!app.requestSingleInstanceLock()) app.quit();
+
+/** Dev/test: `electron . --background` shows nothing and leaves the keyboard alone, so tests don't get in the way of a game. */
+const background = !app.isPackaged && process.argv.includes("--background");
 
 const bridge = new PobBridge();
 const character = new CharacterSource(bridge, () => ({ resistancePenalty: settings.get().resistancePenalty }));
@@ -285,10 +288,11 @@ async function onSettingsHotkey(): Promise<void> {
 }
 
 /** Open Settings. From the tray it's a normal window; overlay mode is only via the hotkey. */
-function openSettings(normal = true): void {
+function openSettings(show = true): void {
+  const normal = show && !background;
   if (settingsWin && !settingsWin.isDestroyed()) {
     if (normal && settingsOverlay) setOverlayMode(false);
-    settingsWin.show();
+    if (!background) settingsWin.show();
     if (normal) settingsWin.focus();
     return;
   }
@@ -303,6 +307,9 @@ function openSettings(normal = true): void {
       preload: join(__dirname, "..", "preload", "preload.js"),
       contextIsolation: true,
       sandbox: false,
+      backgroundThrottling: !background,
+      // Hidden windows are never drawn, which screenshots would wait for.
+      offscreen: background,
     },
   });
   // PoB2 may have been updated since the window was last looked at. Only send a change:
@@ -413,6 +420,9 @@ ipcMain.handle("upgrades:start", (_e, req: UpgradeRequest) => {
   if (!cur || pobUpdating()) return;
   void finder.start(req, selectedSkillKeys(cur.skills, settings.get().selectedSkills).keys, cur.character.league);
 });
+ipcMain.handle("upgrades:refine", (_e, choice: UpgradeChoice, market: UpgradeMarket) => {
+  if (character.current && !pobUpdating()) void finder.refine(choice, market);
+});
 ipcMain.handle("upgrades:stop", () => finder.stop());
 ipcMain.handle("upgrades:more", () => {
   if (character.current && !pobUpdating()) void finder.more();
@@ -459,8 +469,11 @@ app.whenReady().then(async () => {
     () => settings.get().popupPosition,
     (pos) => settings.update({ popupPosition: pos }),
   );
-  tray = new Tray(trayIcon());
-  tray.on("click", () => openSettings());
+  if (background) popup.show = () => {};
+  else {
+    tray = new Tray(trayIcon());
+    tray.on("click", () => openSettings());
+  }
 
   bridge.on("status", broadcastState);
   character.on("change", broadcastState);
@@ -498,7 +511,7 @@ app.whenReady().then(async () => {
   // Dev/test: `electron . --test-item <file>` shows a comparison without touching the game.
   const testIdx = process.argv.indexOf("--test-item");
   const testItem = testIdx >= 0 ? process.argv[testIdx + 1] : undefined;
-  if (!testItem) hooks.start(hotkeys());
+  if (!testItem && !background) hooks.start(hotkeys());
 
   await character.start(settings.get().pobCachePath).catch(() => {});
   log("app started; log at", logPath());

@@ -24,8 +24,21 @@
         <select id="up-slot"></select>
         <label for="up-type" id="up-type-label">Item type</label>
         <select id="up-type"></select>
+        <label for="up-defences" id="up-defences-label">Armour type</label>
+        <select id="up-defences"></select>
         <label for="up-base">Base</label>
         <select id="up-base"></select>
+        <label for="up-rarity">Rarity</label>
+        <select id="up-rarity">
+          <option value="any">Any</option>
+          <option value="normal">Normal</option>
+          <option value="magic">Magic</option>
+          <option value="rare">Rare</option>
+          <option value="unique">Unique</option>
+          <option value="nonunique">Any non-unique</option>
+        </select>
+        <label for="up-unique" id="up-unique-label">Unique</label>
+        <select id="up-unique"></select>
         <label for="up-goal">Improve</label>
         <select id="up-goal">
           <option value="damage">Damage</option>
@@ -56,9 +69,10 @@
         <div class="row up-tight">
           <input type="number" id="up-price" class="num" min="0" step="any" placeholder="any">
           <select id="up-currency" aria-label="Currency">
-            <option value="divine">Divine Orbs</option>
-            <option value="exalted">Exalted Orbs</option>
-            <option value="chaos">Chaos Orbs</option>
+            <option value="divine">Divine Orbs only</option>
+            <option value="exalted">Exalted Orbs only</option>
+            <option value="chaos">Chaos Orbs only</option>
+            <option value="any">Exalted Orbs' worth, any currency</option>
           </select>
         </div>
         <label for="up-listing">Listings</label>
@@ -66,6 +80,12 @@
           <option value="securable">Instant buyout</option>
           <option value="available">Instant buyout and in person</option>
           <option value="online">In person, seller online</option>
+        </select>
+        <label for="up-check">Check</label>
+        <select id="up-check">
+          <option value="50">Up to 50 listings (under a minute)</option>
+          <option value="100">Up to 100 (a bit over a minute)</option>
+          <option value="200">Up to 200 (about 2 minutes)</option>
         </select>
       </div>
       <div class="row">
@@ -77,7 +97,11 @@
       <h2>Affixes that help most</h2>
       <p id="up-weights" class="muted"></p>
       <p id="up-needs"></p>
-      <div id="up-searches"></div>
+      <div id="up-searches" role="radiogroup" aria-label="Affixes to search for"></div>
+      <div class="row">
+        <button id="up-refine">Search with these</button>
+        <span id="up-refine-note" class="muted"></span>
+      </div>
     </section>
     <section id="up-found" hidden>
       <h2 id="up-found-title"></h2>
@@ -86,6 +110,7 @@
         <button id="up-more" hidden></button>
         <button id="up-open">Open on trade site</button>
       </div>
+      <p id="up-asked" class="muted"></p>
       <div class="row up-tight">
         <label><input type="checkbox" id="up-only-usable" checked> Only what I can equip</label>
         <label><input type="checkbox" id="up-keep-defence"> Without losing effective HP</label>

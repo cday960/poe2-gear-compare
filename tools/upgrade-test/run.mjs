@@ -3,20 +3,25 @@
 //   node tools/upgrade-test/run.mjs [output-dir]             weapon search (app built)
 //   node tools/upgrade-test/run.mjs [output-dir] --defence   belt search; can run at the same time
 //   node tools/upgrade-test/run.mjs [output-dir] --sceptre   item types and bases, with a made-up sceptre
+//   node tools/upgrade-test/run.mjs [output-dir] --many      narrowing down and higher prices, with lots for sale
 import { spawn, execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { createServer } from "node:http";
-import { tmpdir } from "node:os";
+import { constants, setPriority, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { character } from "../../pob-bridge/sceptre-character.mjs";
 
+// Whatever you're doing (playing) goes first. Programs started from here inherit this.
+setPriority(constants.priority.PRIORITY_BELOW_NORMAL);
+
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const defence = process.argv.includes("--defence");
 const minions = process.argv.includes("--sceptre");
-const port = defence ? 9344 : minions ? 9345 : 9343;
-const out = resolve(process.argv.slice(2).find((a) => !a.startsWith("--")) ?? join(tmpdir(), `poe2-upgrade-test${defence ? "-defence" : minions ? "-sceptre" : ""}`));
+const many = process.argv.includes("--many");
+const port = defence ? 9344 : minions ? 9345 : many ? 9346 : 9343;
+const out = resolve(process.argv.slice(2).find((a) => !a.startsWith("--")) ?? join(tmpdir(), `poe2-upgrade-test${defence ? "-defence" : minions ? "-sceptre" : many ? "-many" : ""}`));
 rmSync(out, { recursive: true, force: true });
 mkdirSync(join(out, "app"), { recursive: true });
 let failed = 0;
@@ -37,13 +42,17 @@ let refuse = false;
 let limitAt = Infinity;
 const belt = (n, i) => ({ ...sword(n, i), item: { ...sword(n, i).item, name: `Mock Belt ${n}-${i}`, typeLine: "Rawhide Belt", baseType: "Rawhide Belt", requirements: [],
   // Every other one has all resistances, the rest only fire, but plenty of it.
-  explicitMods: [`+${60 + i} to maximum Life`, ...(i % 2 ? ["+80% to Fire Resistance"] : ["Fire", "Cold", "Lightning", "Chaos"].map((el) => `+45% to ${el} Resistance`))].map((description) => ({ description })) } });
+  explicitMods: [`+${400 + i} to maximum Life`, ...(i % 2 ? ["+80% to Fire Resistance"] : ["Fire", "Cold", "Lightning", "Chaos"].map((el) => `+45% to ${el} Resistance`))].map((description) => ({ description })) } });
 const sword = (n, i) => ({ id: `${n}-${i}`, listing: { price: { type: "~price", amount: i + 1, currency: "divine" }, account: { name: `Seller${i}#1`, online: {} }, whisper: i % 2 ? `@Seller${i} Hi, I'd like to buy` : undefined },
   item: { name: `Mock Sword ${n}-${i}`, typeLine: "Lithe Blade", baseType: "Lithe Blade", rarity: "Rare", ilvl: 81, corrupted: i === 3,
     requirements: [{ name: "Level", values: [[i === 4 ? "99" : "72", 0]] }],
     explicitMods: [`${60 + i}% increased [Physical|Physical] Damage`, `Adds ${10 + i} to ${20 + 2 * i} [Physical|Physical] Damage`, "+3 to Level of all [Melee|Melee] Skills", "+30 to maximum Life"].map((description) => ({ description })) } });
 let searches = 0;
 let selling = sword;
+/** Everything for sale, cheapest first, when a test needs more than one page. */
+let market;
+/** A listing that's sold between the search and the request for it. */
+let gone;
 const server = createServer(async (req, res) => {
   let body = "";
   for await (const chunk of req) body += chunk;
@@ -71,10 +80,21 @@ const server = createServer(async (req, res) => {
     // As the real site seems to: jewellery has no attribute requirements, and limiting them finds nothing.
     const { type_filters: type, req_filters: req } = seen.at(-1).body.query.filters;
     if (type.filters.category.option.startsWith("accessory") && ["str", "dex", "int"].some((a) => req.filters[a])) return res.end(JSON.stringify({ id: `q${n}`, total: 0, result: [] }));
+    if (market) {
+      // Sorted by price, names 50, understands prices: enough for going on after the first 50.
+      const p = seen.at(-1).body.query.filters.trade_filters?.filters.price ?? {};
+      const match = market.filter((m) => (!p.min || m.price >= p.min) && (!p.max || m.price <= p.max));
+      return res.end(JSON.stringify({ id: `q${n}`, total: match.length, result: match.slice(0, 50).map((m) => m.id) }));
+    }
     if (totals[0] === 0) return res.end(JSON.stringify({ id: `q${n}`, total: totals.shift(), result: [] }));
-    return res.end(JSON.stringify({ id: `q${n}`, total: totals.shift() ?? 126, result: Array.from({ length: 50 }, (_, i) => `${n}-${i}`) }));
+    return res.end(JSON.stringify({ id: `q${n}`, total: totals[0] ?? 126, result: Array.from({ length: Math.min(50, totals.shift() ?? 126) }, (_, i) => `${n}-${i}`) }));
   }
-  res.end(JSON.stringify({ result: req.url.split("/fetch/")[1].split("?")[0].split(",").map((id) => selling(...id.split("-").map(Number))) }));
+  res.end(JSON.stringify({ result: req.url.split("/fetch/")[1].split("?")[0].split(",").filter((id) => id !== gone).map((id) => {
+    const entry = selling(...id.split("-").map(Number));
+    const known = market?.find((m) => m.id === id);
+    if (known) entry.listing.price.amount = known.price;
+    return entry;
+  }) }));
 });
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 
@@ -83,7 +103,7 @@ try {
   const characterFile = join(out, "character.json");
   if (minions) writeFileSync(characterFile, character());
   writeFileSync(join(out, "app", "settings.json"), JSON.stringify(minions ? { pobCachePath: characterFile } : {}));
-  child = spawn(join(root, "app", "node_modules", "electron", "dist", "electron.exe"), [".", `--user-data-dir=${join(out, "app")}`, "--settings", `--remote-debugging-port=${port}`],
+  child = spawn(join(root, "app", "node_modules", "electron", "dist", "electron.exe"), [".", `--user-data-dir=${join(out, "app")}`, "--background", "--settings", `--remote-debugging-port=${port}`],
     { cwd: join(root, "app"), stdio: "ignore", env: { ...process.env, TRADE_MOCK_HOST: `http://127.0.0.1:${server.address().port}` } });
   const page = await until(async () => (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((t) => /settings\.html/.test(t.url)), "settings window");
   const ws = new WebSocket(page.webSocketDebuggerUrl);
@@ -97,7 +117,7 @@ try {
   await until(() => app(`document.querySelector("#up-slot option") && !document.getElementById("up-go").disabled`), "slots");
   await app(`document.getElementById("tab-upgrades").click()`);
   check("the tab opens and Settings hides", await app(`!document.getElementById("page-upgrades").hidden && document.getElementById("page-settings").hidden`));
-  await (defence ? defenceTest() : minions ? sceptreTest() : weaponTest());
+  await (defence ? defenceTest() : minions ? sceptreTest() : many ? manyTest() : weaponTest());
 
   async function weaponTest() {
     const slots = await app(`[...document.querySelectorAll("#up-slot option")].map(o => o.value + "=" + o.text)`);
@@ -126,7 +146,7 @@ try {
     check("the 10 cheapest and 10 spread over the rest come first", asked()[9] === 9 && asked()[19] === 49, asked().slice(0, 20).join(" "));
     check("all 50 the site names are checked, none twice", new Set(asked()).size === 50 && asked().length === 50);
     const gaps = seen.slice(1).map((r, i) => (r.at - seen[i].at) / 1000);
-    check("after the first 20, requests are 8 seconds apart", gaps.slice(2).every((g) => g >= 7.9) && gaps.every((g) => g >= 1.9), gaps.map((g) => g.toFixed(1)).join(" "));
+    check("after the first 20, requests are 5 seconds apart", gaps.slice(2).every((g) => g >= 4.9) && gaps.every((g) => g >= 1.9), gaps.map((g) => g.toFixed(1)).join(" "));
     const plain = seen.filter((r) => r.kind === "search").map((r) => r.body);
     const q = plain[0].query;
     check("price, level and attribute limits are in the search", q.filters.trade_filters.filters.price.max === 5 && q.filters.req_filters.filters.lvl.max > 0 && q.filters.req_filters.filters.str?.max > 0, JSON.stringify(q.filters.req_filters.filters));
@@ -144,6 +164,8 @@ try {
     await until(() => app(`(async()=>(await window.api.upgradeState()).status!=="running")()`), "second search");
     check("the same search again sends no requests", seen.length === before && (await app("window.api.upgradeState()")).results.length === 50);
 
+    const searched = count("search");
+
     const idle = () => until(() => app(`(async()=>(await window.api.upgradeState()).status!=="running")()`), "more listings");
     // Another search, stopped after the first 20 and then continued.
     await app(`document.getElementById("up-price").value="6"; document.getElementById("up-go").click()`);
@@ -160,7 +182,7 @@ try {
     await sleep(300);
     await idle();
     after = await app("window.api.upgradeState()");
-    check("continuing needs no new search", count("search") === 2 && count("fetch") === fetched + 2);
+    check("continuing needs no new search", count("search") === searched + 1 && count("fetch") === fetched + 2);
     check("asked for a break: says so and keeps what it has", after.status === "error" && /asked for a break/.test(after.message) && after.results.length === 30, `${after.message} ${after.results.length} kept`);
     check("an opened affix list stays open when results come in", await app(`!!document.querySelector("#up-results details[open]")`));
     const sent = seen.length;
@@ -168,6 +190,56 @@ try {
     await sleep(500);
     await idle();
     check("nothing is sent during the break", seen.length === sent);
+  }
+
+  /** Far more for sale than the site names in one search. */
+  async function manyTest() {
+    const slot = await app(`window.api.upgradeOptions().then(o => (o.slots.filter(s => s.type === "Two Hand Sword").at(-1) ?? o.slots[0]).slot)`);
+    await app(`{const s=document.getElementById("up-slot"); s.value=${JSON.stringify(slot)}; s.dispatchEvent(new Event("change"));}`);
+    // More than the 50 the site names: also looks at higher prices. 9-0 to 9-129, two per price.
+    market = Array.from({ length: 130 }, (_, i) => ({ id: `9-${i}`, price: Math.floor(i / 2) + 1 }));
+    // The last one named: prices go on from the one before it (24).
+    gone = "9-49";
+    await app(`{const c=document.getElementById("up-check"); c.value="100"; c.dispatchEvent(new Event("change")); document.getElementById("up-price").value="60"; document.getElementById("up-go").click()}`);
+    await until(() => app(`(async()=>{const s=await window.api.upgradeState(); return s.waitUntil && s.results.length >= 19})()`), "waiting for the site");
+    await sleep(100);
+    check("the wait says what it's for", /of 100 listings checked\. Next request to the trade site in \d+ s/.test(await app(`document.getElementById("up-status").textContent`)), await app(`document.getElementById("up-status").textContent`));
+    const far = await until(() => app(`(async()=>{const s=await window.api.upgradeState(); return s.status!=="running" && s})()`), "100 listings", 200_000);
+    await sleep(300);
+    await shot("hundred.png");
+    const paged = seen.slice();
+    const pages = paged.filter((r) => r.kind === "search").map((r) => r.body.query.filters.trade_filters.filters.price);
+    const ids = paged.filter((r) => r.kind === "fetch").flatMap((r) => r.url.split("/fetch/")[1].split("?")[0].split(","));
+    check("past 50: looks from higher prices on, up to the maximum", far.status === "done" && JSON.stringify(pages.map((p) => p.min ?? 0)) === "[0,33,42,51]" && pages.every((p) => p.max === 60 && p.option === "divine"), JSON.stringify(pages) + far.message);
+    const paid = far.results.map((r) => r.price.amount);
+    check("every part of the price range is checked", [[1, 25], [33, 41], [42, 50], [51, 60]].every(([a, b]) => paid.filter((p) => p >= a && p <= b).length >= 10), [...paid].sort((a, b) => a - b).join(" "));
+    check("at least 100 checked, none asked for twice, also not one that's gone", ids.length >= 99 && far.results.length >= 98 && new Set(ids).size === ids.length && new Set(far.results.map((r) => r.id)).size === far.results.length, `${far.results.length} rated, ${ids.length} asked for`);
+    check("every search is followed by some of its listings", paged.every((r, i) => !i || r.kind !== "search" || paged[i - 1].kind === "fetch"), paged.map((r) => r.kind[0]).join(""));
+    check("still one request per 5 seconds", paged.slice(4).every((r, i) => r.at - paged[i + 3].at >= 4900) && over === 0, paged.slice(1).map((r, i) => ((r.at - paged[i].at) / 1000).toFixed(1)).join(" "));
+    check("offers what's left", /^Check \d+ more/.test(await app(`document.getElementById("up-more").textContent`)) && !(await app(`document.getElementById("up-more").hidden`)), await app(`document.getElementById("up-more").textContent`));
+    await app(`document.getElementById("up-more").click()`);
+    const filled = await until(() => app(`(async()=>{const s=await window.api.upgradeState(); return s.status!=="running" && s})()`), "the rest", 100_000);
+    await sleep(300);
+    check("then fills the gaps, until all 120 are checked", filled.search.looked === 120 && filled.results.length === 119 && await app(`document.getElementById("up-more").hidden`), `${filled.search.looked} ${filled.message}`);
+    market = gone = undefined;
+    await app(`{const c=document.getElementById("up-check"); c.value="50"; c.dispatchEvent(new Event("change"))}`);
+
+    // Far too many: asks for more until few enough are left, and starts with the few best.
+    totals.push(3000, 900, 8);
+    const from = seen.length;
+    await app(`document.getElementById("up-price").value="8"; document.getElementById("up-go").click()`);
+    const narrowed = await until(() => app(`(async()=>{const s=await window.api.upgradeState(); return (s.status!=="running" || s.results.length >= 18) && s})()`), "narrowed");
+    await app("window.api.stopUpgrades()");
+    await until(() => app(`(async()=>(await window.api.upgradeState()).status!=="running")()`), "stopped");
+    await sleep(200);
+    await shot("narrowed.png");
+    const tighter = seen.slice(from).filter((r) => r.kind === "search").map((r) => r.body.query.stats);
+    const demands = tighter.map((g) => [g.find((x) => x.type === "count")?.value.min, g.flatMap((x) => x.filters).reduce((sum, x) => sum + x.value.min, 0), g.filter((x) => x.type === "count").reduce((sum, x) => sum + x.value.min, 0)]);
+    check("3,000 for sale: asks for better rolls or more of the good affixes each time", demands.length === 3 && demands.slice(1).every((d, i) => d[2] > demands[i][2] || d[1] > demands[i][1]), JSON.stringify(demands));
+    const order = seen.slice(from).filter((r) => r.kind === "fetch").map((r) => r.url.split("/fetch/")[1].split("?")[0].split(","));
+    check("the 8 best are checked first, then the shortlist", order[0].length === 8 && order[1].length === 10 && order[0][0].split("-")[0] !== order[1][0].split("-")[0], order.map((x) => x.length).join(" "));
+    check("says that it's a shortlist", narrowed.search.total === 3000 && narrowed.search.narrowed === 900 && /3,000 for sale. Narrowed to the 900/.test(await app(`document.getElementById("up-count").textContent`)), await app(`document.getElementById("up-count").textContent`));
+    check("never over the limits", over === 0);
   }
 
   async function sceptreTest() {
@@ -221,6 +293,25 @@ try {
     check("the category follows the type, also on the second try", seen.filter((r) => r.kind === "search").slice(-2).every((r) => r.body.query.filters.type_filters.filters.category.option === "weapon.twomace"));
     await pick("up-slot", "Helmet");
     check("armour has bases but no type choice", (await app(`document.getElementById("up-type").hidden`)) && (await app(`document.querySelectorAll("#up-base option").length`)) > 20);
+
+    // Rarity, and one unique.
+    const rarityOf = () => query().filters.type_filters.filters.rarity?.option;
+    check("rarity starts with any", (await app(`document.getElementById("up-rarity").value`)) === "any");
+    const [first] = await app(`window.api.upgradeOptions().then((o) => o.types.Helmet.uniques)`);
+    selling = (n, i) => ({ ...sword(n, i), item: { ...sword(n, i).item, rarity: "Unique", name: first.name, typeLine: first.base, baseType: first.base, requirements: [], explicitMods: [{ description: `+${20 + i} to maximum Life` }] } });
+    await pick("up-unique", JSON.stringify(first));
+    check("one unique leaves no base to choose", await app(`document.getElementById("up-base").disabled`));
+    s = await first20();
+    await shot("unique.png");
+    check("one unique: searched by name and base, without affixes or requirements", query().name === first.name && query().type === first.base && !query().stats.flatMap((g) => g.filters).length && query().stats.length === 1 && !query().filters.req_filters && !rarityOf(), JSON.stringify(query()));
+    check("every copy is shown, best first", s.results.length >= 20 && s.results.every((r, i) => !i || r.score <= s.results[i - 1].score) && new Set(s.results.map((r) => r.score)).size > 5 && (await app(`document.querySelectorAll(".up-card").length`)) === s.results.filter((r) => !r.missing.length && !r.level).length, `${s.results[0]?.score} to ${s.results.at(-1)?.score}`);
+    await pick("up-rarity", "nonunique");
+    check("a rarity without uniques drops the unique", (await app(`document.getElementById("up-unique").value`)) === "" && (await app(`document.getElementById("up-unique").hidden`)) && !(await app(`document.getElementById("up-base").disabled`)));
+    s = await first20();
+    check("any non-unique: as before", rarityOf() === "nonunique" && !query().name && query().stats.length > 0);
+    await pick("up-rarity", "any");
+    s = await first20();
+    check("any: no rarity in the search", !rarityOf() && !query().name && query().stats.length > 0);
     check("never over the limits", over === 0);
   }
 
@@ -289,7 +380,7 @@ try {
     const amulet = slots.find((x) => x.type === "Amulet");
     const amuletBase = amulet.item.split(", ").at(-1);
     selling = (n, i) => ({ ...sword(n, i), item: { ...sword(n, i).item, name: `Mock Amulet ${n}-${i}`, typeLine: amuletBase, baseType: amuletBase, requirements: [],
-      explicitMods: [`+${400 + i} to maximum Life`, ...["Strength", "Dexterity", "Intelligence"].map((a) => `+${i % 2 ? 60 : 1} to ${a}`)].map((description) => ({ description })) } });
+      explicitMods: [`+${1500 + i} to maximum Life`, ...["Strength", "Dexterity", "Intelligence"].map((a) => `+${i % 2 ? 60 : 1} to ${a}`)].map((description) => ({ description })) } });
     await pick("up-slot", amulet.slot);
     await pick("up-goal", "defence");
     await pick("up-resists", "ignore");
@@ -316,6 +407,71 @@ try {
     const [none, retry] = seen.filter((r) => r.kind === "search").slice(before).map((r) => r.body.query);
     check("armour: attribute limits are in the search", !!none.filters.req_filters.filters.int);
     check("nothing found: tries once more with plain, looser filters", bodies().length === before + 2 && s.results.length === 20 && retry.stats.length === 1 && retry.stats[0].type === "and" && !retry.filters.req_filters.filters.int && retry.stats[0].filters.length < all(none.stats).length + none.stats.find((g) => g.type === "count").filters.length, JSON.stringify(retry.stats));
+
+    // One kind of armour. Every third one is of another kind, as if the site let it through.
+    const kinds = (await app("window.api.upgradeOptions()")).types.Helmet.bases;
+    const named = (kind) => kinds.filter((b) => b.defences === kind).at(-1).name;
+    selling = (n, i) => { const b = named(i % 3 ? "Armour" : "Armour/Evasion"); return { ...belt(n, i), item: { ...belt(n, i).item, typeLine: b, baseType: b } }; };
+    await pick("up-attributes", "ignore");
+    await pick("up-defences", "Armour");
+    check("only bases of that kind are left to pick", await app(`[...document.querySelectorAll("#up-base optgroup")].map((g) => g.label).join()`) === "Armour", await app(`[...document.querySelectorAll("#up-base optgroup")].map((g) => g.label).join()`));
+    totals.push(0);
+    await app(`document.getElementById("up-go").click()`);
+    s = await until(async () => { const x = await state(); return (x.status !== "running" || x.search?.looked >= 20) && x; }, "one kind of armour");
+    await app("window.api.stopUpgrades()");
+    await until(async () => (await state()).status !== "running", "stopped");
+    await sleep(200);
+    await shot("armour.png");
+    const kindOf = seen.filter((r) => r.kind === "search").slice(-2).map((r) => r.body.query.filters.req_filters.filters);
+    check("armour only: needs strength and nothing else, also on the second try", kindOf.every((l) => l.str.min === 1 && l.dex.max === 1 && l.int.max === 1 && !l.dex.min), JSON.stringify(kindOf) + s.message);
+    check("another kind that slips through isn't listed", s.results.length > 0 && s.results.every((r) => r.type === named("Armour")), `${s.results.length} of ${s.search.looked}`);
+    await pick("up-slot", slots.find((x) => x.type === "Belt").slot);
+    check("a belt has no armour type", await app(`document.getElementById("up-defences").hidden`));
+
+    // Nothing for sale: untick an affix and search again, without scoring everything anew.
+    selling = belt;
+    await pick("up-slot", slots.find((x) => x.type === "Belt").slot);
+    await pick("up-resists", "keep");
+    totals.push(0, 0);
+    await app(`document.getElementById("up-go").click()`);
+    await sleep(500);
+    s = await until(async () => { const x = await state(); return x.status !== "running" && x; }, "nothing found");
+    await sleep(200);
+    await shot("nothing.png");
+    const ticks = () => app(`[...document.querySelectorAll(".up-picks input")].map((x) => x.checked)`);
+    check("the best set is picked, with all of its affixes", (await app(`document.querySelector("input[name=up-set]").checked`)) && (await ticks()).length === s.sets[0].affixes.length && (await ticks()).every(Boolean));
+    check("nothing found: says what to untick", /Untick/.test(await app(`document.getElementById("up-results").textContent`)), await app(`document.getElementById("up-results").textContent`));
+    const refineOff = () => app(`document.getElementById("up-refine").disabled`);
+    check("the same search can't be sent again", await refineOff());
+    const off = Math.max(0, s.sets[0].affixes.findIndex((a) => a.special));
+    const offId = s.sets[0].affixes[off].name;
+    const quiet = seen.length;
+    await app(`document.querySelectorAll(".up-picks input")[${off}].click()`);
+    check("unticking sends nothing yet", seen.length === quiet && !(await refineOff()));
+    const first20Refined = async () => {
+      await app(`document.getElementById("up-refine").click()`);
+      await sleep(300);
+      const x = await until(async () => { const y = await state(); return (y.status !== "running" || y.results.length >= 20) && y; }, "refined");
+      await app("window.api.stopUpgrades()");
+      await until(async () => (await state()).status !== "running", "stopped");
+      await sleep(200);
+      return x;
+    };
+    s = await first20Refined();
+    const names2 = (x) => [...x.search.asked.all, ...x.search.asked.any].map((a) => a.text);
+    check("searches without it, and keeps the resistances", s.results.length === 20 && !JSON.stringify(bodies().at(-1)).includes("458438597") && // The refusal above makes later searches ask for one total.
+      all(bodies().at(-1)).find((f) => f.id === "pseudo.pseudo_total_elemental_resistance")?.value.min === s.needs.filter((n) => /fire|cold|lightning/.test(n.id)).reduce((sum, n) => sum + n.min, 0), `without ${offId}: ${names2(s).join(", ")}`);
+    check("the affix stays unticked", (await ticks())[off] === false && (await app(`document.querySelectorAll(".up-card").length`)) > 0);
+    check("shows what was searched for", (await app(`document.getElementById("up-asked").textContent`)).includes(names2(s)[0]));
+    await shot("refined.png");
+    await app(`{const p=document.getElementById("up-price"); p.value="7"; p.dispatchEvent(new Event("input"));}`);
+    check("another price can be searched with the same affixes", !(await refineOff()));
+    if (s.sets.length > 1) {
+      await app(`document.querySelectorAll("input[name=up-set]")[1].click()`);
+      s = await first20Refined();
+      check("another set can be searched, with the new price", s.choice.set === 1 && seen.filter((r) => r.kind === "search").at(-1).body.query.filters.trade_filters.filters.price.max === 7);
+      await shot("second-set.png");
+    }
     check("never over the limits", over === 0);
   }
 } catch (err) {

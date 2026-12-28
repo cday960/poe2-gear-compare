@@ -1,9 +1,13 @@
 // Checks the upgrade finder's calculations (upgrades.lua) with the character PoB2 last imported.
 //   node pob-bridge/test-upgrades.mjs [slot]
+import { constants, setPriority } from "node:os";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+
+// Whatever you're doing (playing) goes first. Programs started from here inherit this.
+setPriority(constants.priority.PRIORITY_BELOW_NORMAL);
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const character = join(process.env.APPDATA, "Path of Building Community (PoE2)", "poe_api_response.json");
@@ -23,10 +27,13 @@ const call = (cmd, args) => new Promise((res, rej) => {
 const fails = (p) => p.then(() => null, (e) => e.message);
 const plan = async (args) => {
   const start = await call("upgradePlan", args);
+  return { ...start, ...(await steps()) };
+};
+const steps = async () => {
   const t = Date.now();
   let step, longest = 0;
   do { const s = Date.now(); step = await call("upgradeStep"); longest = Math.max(longest, Date.now() - s); } while (!step.done);
-  return { ...start, ...step, seconds: (Date.now() - t) / 1000, longest };
+  return { ...step, seconds: (Date.now() - t) / 1000, longest };
 };
 
 let failed = 0;
@@ -45,7 +52,7 @@ try {
   const p = await plan(args);
   console.log(`  ${target.label} for ${p.skills}: ${p.evaluations} calculations in ${p.seconds.toFixed(1)} s, longest step ${p.longest} ms; limits`, p.limits);
   for (const w of p.weights.slice(0, 6)) console.log("   ", w.text, pct(1 + w.gain));
-  for (const s of p.sets) console.log("   set", pct(s.score), "|", s.affixes.join(" | "));
+  for (const s of p.sets) console.log("   set", pct(s.score), "|", s.affixes.map((a) => a.name).join(" | "));
   check("combinations found, best first", p.sets.length > 0 && p.sets.every((s, i) => !i || s.score <= p.sets[i - 1].score));
   check("steps are short enough to compare in between", p.longest < 1500, `${p.longest} ms`);
 
@@ -90,7 +97,7 @@ try {
     const goal = ["Ring", "Gloves", "Amulet"].includes(s.type) ? "both" : "defence";
     const d = await plan({ slot: s.slot, skills: [main.key], goal, resists: "keep" });
     console.log(`  ${s.label} (${goal}): ${d.evaluations} calculations, ${d.seconds.toFixed(1)} s, needs`, (Array.isArray(d.needs) ? d.needs : []).map((n) => `${n.min} ${n.text}`).join(", ") || "nothing");
-    for (const x of d.sets) console.log("   set", pct(x.score), "|", x.affixes.join(" | "));
+    for (const x of d.sets) console.log("   set", pct(x.score), "|", x.affixes.map((a) => a.name).join(" | "));
     check(`${s.label}: has combinations that help`, d.sets.length > 0 && d.sets[0].score > 0.5 && d.weights.some((w) => w.gain > 0.0005));
   }
   const ring = slots.find((s) => s.type === "Ring");
@@ -156,6 +163,74 @@ try {
     check(`${s.label}: chaos resistance is in place only when it's kept`, keep.needs ? keep.blank > ignore.blank + 0.005 : Math.abs(keep.blank - ignore.blank) < 0.005, `needed ${keep.needs}, ${pct(keep.blank)} / ${pct(ignore.blank)}`);
   }
 
+  // Another of the sets, or without some of its affixes. Both count from 1.
+  const refine = async (set, off) => { await call("upgradeRefine", { set, off }); return steps(); };
+  const ids = (f) => [...(Array.isArray(f?.core) ? f.core : []), ...(Array.isArray(f?.any) ? f.any : [])].map((x) => x.id);
+  for (const s of slots.filter((x) => x === target || x.type === "Belt")) {
+    const goal = s === target ? "damage" : "defence";
+    const p = await plan({ slot: s.slot, skills: [main.key], goal, resists: "ignore", attributes: "ignore" });
+    const same = await refine(1, []);
+    check(`${s.label}: the first set with everything is what was searched for`, JSON.stringify([same.focus, same.strict]) === JSON.stringify([p.focus, p.strict]));
+    let clean = true, longest = 0;
+    for (const [n, set] of p.sets.entries()) for (const [i, a] of set.affixes.entries()) {
+      const id = p.weights.find((w) => w.text === a.name)?.id;
+      // Another affix of the set that's still on can add to the same stat.
+      const words = a.name.replace(/[\d.+%]+/g, "").trim();
+      if (!id || set.affixes.length < 2 || set.affixes.some((b) => b !== a && b.name.replace(/[\d.+%]+/g, "").includes(words))) continue;
+      const r = await refine(n + 1, [i + 1]);
+      longest = Math.max(longest, r.longest);
+      if (!ids(r.focus).length || ids(r.focus).includes(id) || ids(r.strict).includes(id)) { clean = false; console.log("   still there:", a.name); }
+    }
+    check(`${s.label}: an affix that's off isn't searched for`, clean && longest < 1500, `longest step ${longest} ms`);
+    check(`${s.label}: at least one affix is needed`, /at least one/.test(await fails(refine(1, p.sets[0].affixes.map((_, i) => i + 1)))));
+    if (s.type === "Belt") {
+      const mana = p.sets.flatMap((x) => x.affixes).find((a) => /Mana before Life/.test(a.name));
+      if (mana) check("Belt: a Breach affix is marked, life isn't", mana.special === true && p.sets.flatMap((x) => x.affixes).filter((a) => /maximum Life/.test(a.name)).every((a) => !a.special));
+    } else {
+      const w = p.weights[1];
+      const must = await plan({ ...args, mustHave: [{ id: w.id, min: 1 }] });
+      const all = must.sets[0].affixes;
+      check("must-haves are marked, and enough by themselves", all.filter((a) => a.required).length === 1 && !(await refine(1, all.map((_, i) => i + 1))).focus);
+    }
+  }
+
+  // Rarity: one unique by name, normal and magic items.
+  const boots = slots.find((s) => s.type === "Boots");
+  if (boots) {
+    const { uniques } = types.Boots;
+    check("uniques of the type are offered, once each", uniques.length > 10 && new Set(uniques.map((u) => u.name + u.base)).size === uniques.length && uniques.every((u) => u.name && u.base && !/[{:]/.test(u.name + u.base)), `${uniques.length}: ${uniques.slice(0, 3).map((u) => `${u.name} (${u.base})`).join(", ")}`);
+    const all = Object.values(types).flatMap((t) => (Array.isArray(t.uniques) ? t.uniques : []));
+    console.log("   ", all.length, "uniques in", Object.keys(types).length, "types");
+    const step = uniques.find((u) => u.name === "Atziri's Step") ?? uniques[0];
+    const q = { slot: boots.slot, skills: [main.key], goal: "defence", resists: "keep", attributes: "need" };
+    const p = await call("upgradePlan", { ...q, unique: step });
+    check("one unique needs no planning", p.plain === true && p.unique.name === step.name && p.wanted === step.name);
+    const copy = (life) => ({ item: { rarity: "Unique", name: step.name, typeLine: step.base, baseType: step.base, ilvl: 80, explicitMods: ["30% increased Movement Speed", `+${life} to maximum Life`].map((description) => ({ description })) } });
+    const { results: [low, high] } = await call("rateListings", { ...q, listings: [copy(70), copy(100)] });
+    check("copies of a unique are told apart", !low.error && !high.error && high.score > low.score, `${low.error ?? pct(low.score)} / ${high.error ?? pct(high.score)}`);
+    check("an unknown unique is refused", /doesn't know/.test(await fails(call("upgradePlan", { ...q, unique: { name: "Nothing", base: step.base } }))));
+    check("normal items are searched without affixes", (await call("upgradePlan", { ...q, rarity: "normal" })).plain === true);
+    const magic = await plan({ ...q, resists: "ignore", attributes: "ignore", rarity: "magic" });
+    check("magic items: two affixes at most", magic.sets.length > 0 && magic.sets.every((x) => x.affixes.length <= 2), magic.sets.map((x) => x.affixes.map((a) => a.name).join(" + ")).join(" | "));
+  }
+
+  // Kinds of armour.
+  for (const s of slots.filter((x) => ["Boots", "Gloves", "Helmet", "Body Armour"].includes(x.type))) {
+    const info = types[s.type];
+    check(`${s.label}: every kind of armour is offered`, info.defences.length === 7 && info.defences.slice(0, 3).join() === "Armour,Energy Shield,Evasion", info.defences.join(", "));
+    for (const kind of ["Armour", "Evasion/Energy Shield"]) {
+      const d = await plan({ slot: s.slot, skills: [main.key], goal: "defence", resists: "ignore", attributes: "ignore", defences: kind });
+      const local = d.sets.flatMap((x) => x.affixes.map((a) => a.name)).concat(d.weights.map((w) => w.text)).filter((t) => /increased .*(Armour|Evasion|Energy Shield)|to (Armour|Evasion Rating|maximum Energy Shield)/.test(t));
+      const wrong = kind === "Armour" ? /Evasion|Energy Shield/ : /Armour/;
+      check(`${s.label}, ${kind}: planned with a base like that`, d.defences === kind && d.wanted === `${kind} ${s.type}` && d.sets.length > 0 && !local.some((t) => wrong.test(t)), local[0] ?? "no local defences");
+    }
+    const base = (kind) => info.bases.find((b) => b.defences === kind).name;
+    const copy = (name) => ({ item: { rarity: "Rare", name: "Test", typeLine: name, baseType: name, ilvl: 80, explicitMods: [{ description: "+50 to maximum Life" }] } });
+    const { results } = await call("rateListings", { slot: s.slot, skills: [main.key], goal: "defence", resists: "ignore", defences: "Armour", listings: [copy(base("Armour")), copy(base("Armour/Evasion"))] });
+    check(`${s.label}: another kind isn't rated`, !results[0].error && /another armour type/.test(results[1].error), results[0].error ?? results[1].error);
+  }
+  check("jewellery has no kinds of armour", !(types.Belt?.defences?.length) && !(types.Ring?.defences?.length));
+
   // Attributes, on every slot that has a normal base: exactly what's asked for keeps them all.
   const rateText = async (s, mods, more) => (await call("rateListings", { slot: s.slot, skills: [main.key], goal: "defence", asText: true, ...more,
     listings: [["Rarity: Rare", "Test Listing", s.item.split(", ").at(-1), "--------", "Item Level: 80", "--------", ...mods].join("\n")] })).results[0];
@@ -183,7 +258,7 @@ try {
 
   await call("upgradePlan", args);
   await call("load", { path: character });
-  check("reloading the character drops a running plan", /reloaded/.test(await fails(call("upgradeStep"))));
+  check("reloading the character drops a running plan", /reloaded/.test(await fails(call("upgradeStep"))) && /reloaded/.test(await fails(call("upgradeRefine", { set: 1, off: [] }))));
 } catch (err) {
   check("test run", false, `${err.stack}\n${stderr}`);
 }

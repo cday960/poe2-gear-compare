@@ -1,6 +1,6 @@
 // Exposes a small, typed API to the renderers. No Node access leaks into the pages.
 import { contextBridge, ipcRenderer } from "electron";
-import type { AddonState, AppState, PopupPayload, Settings, UpdateResult, UpgradeOptions, UpgradeRequest, UpgradeState } from "../shared/types";
+import type { AddonState, AppState, PopupPayload, Settings, UpdateResult, UpgradeChoice, UpgradeMarket, UpgradeOptions, UpgradeRequest, UpgradeState } from "../shared/types";
 
 const api = {
   // popup
@@ -33,6 +33,7 @@ const api = {
   upgradeState: (): Promise<UpgradeState> => ipcRenderer.invoke("upgrades:state"),
   onUpgrades: (cb: (s: UpgradeState) => void) => ipcRenderer.on("upgrades", (_e, s) => cb(s)),
   startUpgrades: (req: UpgradeRequest): Promise<void> => ipcRenderer.invoke("upgrades:start", req),
+  refineUpgrades: (choice: UpgradeChoice, market: UpgradeMarket): Promise<void> => ipcRenderer.invoke("upgrades:refine", choice, market),
   stopUpgrades: (): Promise<void> => ipcRenderer.invoke("upgrades:stop"),
   moreUpgrades: (): Promise<void> => ipcRenderer.invoke("upgrades:more"),
   openUpgradeSearch: (): Promise<void> => ipcRenderer.invoke("upgrades:open"),
