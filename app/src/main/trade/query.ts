@@ -1,37 +1,43 @@
 // Turns a set of affixes from the bridge into a trade site search.
 import { gzipSync } from "node:zlib";
-import type { UpgradePlan, UpgradeRequest, UpgradeSet } from "../../shared/types";
+import type { UpgradePlan, UpgradeRequest } from "../../shared/types";
 
-/** Ask for a bit less than the calculated (good) roll, or hardly anything is for sale. */
-const ROLL = 0.6;
-/** Rolls asked for, relative to ROLL. */
-const STRICTNESS = { loose: 0.6, normal: 1, strict: 1.4 };
-export type Strictness = keyof typeof STRICTNESS;
+/** Second try, when nothing is for sale: this share of the rolls PoB asked for. */
+const LOOSE = 0.6;
+export type Strictness = "loose" | "normal" | "strict";
 /** Requirement filters above this are pointless: no item asks for more. */
 const MAX_ATTRIBUTE = 250;
 
-export function minimum(value: number, loosen = 1): number {
-  const v = value * ROLL * loosen;
+/** Whole numbers stay whole. */
+export function minimum(value: number, share = 1): number {
+  const v = value * share;
   return value % 1 === 0 ? Math.max(1, Math.round(v)) : Math.round(v * 10) / 10;
 }
 
 /**
- * One search that covers every combination: all must-haves and needs, and as many of the other affixes as the
- * smallest combination has. Cheapest first. Sorting by our affix scores (a "weight" group) is
- * refused without a login, even with 5 affixes.
+ * One search, cheapest first: must-haves, needs, and the affixes and rolls that PoB found to beat the
+ * current item. Weaker ones would fill the first page, which is all the site names, with cheap
+ * items that aren't upgrades. Sorting by our own scores (a "weight" group) is refused without a login.
  *
- * loose is the second try when nothing was found. It uses only the plainest filters: a "count" group
+ * strict: better rolls, for when there's plenty for sale.
+ * loose: the second try when nothing was found. It uses only the plainest filters: a "count" group
  * or attribute limits the site doesn't apply as expected can't empty that one too.
  * simple: fewer filters, should this get refused too.
  */
-export function buildSearch(plan: UpgradePlan, sets: UpgradeSet[], req: UpgradeRequest, strictness: Strictness = "normal", simple = false): unknown {
+export function buildSearch(plan: UpgradePlan, req: UpgradeRequest, strictness: Strictness = "normal", simple = false): unknown {
   const required = new Map<string, number>();
   const others = new Map<string, number>();
-  for (const s of sets.flatMap((set) => set.stats)) {
-    if (s.required) required.set(s.id, s.required);
-    else others.set(s.id, Math.min(others.get(s.id) ?? Infinity, minimum(s.value, STRICTNESS[strictness])));
-  }
+  const focus = strictness === "strict" ? plan.strict ?? plan.focus : plan.focus;
+  const share = strictness === "loose" ? LOOSE : 1;
+  for (const s of focus?.core ?? []) required.set(s.id, minimum(s.min, share));
+  if (strictness !== "loose") for (const s of focus?.any ?? []) others.set(s.id, minimum(s.min));
+  // Must-haves with the user's own minimum.
+  for (const s of plan.sets.flatMap((set) => set.stats)) if (s.required) required.set(s.id, s.required);
+  for (const id of required.keys()) others.delete(id);
+  // The only affix there is to ask for.
+  if (strictness === "loose" && !required.size && focus?.any.length) required.set(focus.any[0].id, minimum(focus.any[0].min, share));
   const elemental = (n: { id: string }) => /(fire|cold|lightning|elemental)_resistance$/.test(n.id);
+  if (plan.grants) required.set(plan.grants.id, 1);
   for (const n of plan.needs) if (!simple || !elemental(n)) required.set(n.id, n.min);
   if (simple) {
     // Any elemental resistance instead of each one. Rating still checks them one by one.
@@ -41,18 +47,9 @@ export function buildSearch(plan: UpgradePlan, sets: UpgradeSet[], req: UpgradeR
     for (const id of [...others.keys()].slice(4)) others.delete(id);
   }
   const filters = (stats: Map<string, number>) => [...stats].map(([id, min]) => ({ id, value: { min } }));
-  const smallest = Math.min(...sets.map((set) => set.stats.filter((s) => !s.required).length));
-  const count = Math.max(1, strictness === "loose" ? smallest - 1 : smallest);
-  if (strictness === "loose") {
-    // The affixes that most combinations share.
-    const shared = (id: string) => sets.filter((set) => set.stats.some((s) => s.id === id)).length;
-    const ids = [...others.keys()].sort((a, b) => shared(b) - shared(a)).slice(0, count);
-    for (const id of ids) if (!required.has(id)) required.set(id, others.get(id)!);
-    others.clear();
-  }
   const stats: unknown[] = [];
   if (required.size) stats.push({ type: "and", filters: filters(required) });
-  if (others.size) stats.push({ type: "count", value: { min: count }, filters: filters(others) });
+  if (others.size) stats.push({ type: "count", value: { min: 1 }, filters: filters(others) });
   const limits: Record<string, { max: number }> = { lvl: { max: plan.level } };
   // Jewellery and belts need no attributes, and limiting them seems to exclude items without any.
   // Rating checks the requirements in any case.
@@ -61,6 +58,7 @@ export function buildSearch(plan: UpgradePlan, sets: UpgradeSet[], req: UpgradeR
   return {
     query: {
       status: { option: req.listing },
+      ...(plan.baseType ? { type: plan.baseType } : {}),
       stats,
       filters: {
         type_filters: { filters: { category: { option: plan.query }, rarity: { option: "nonunique" } } },

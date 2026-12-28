@@ -170,8 +170,19 @@ export interface UpgradeSlot {
   weaponSet?: number;
   item: string;
   type: string;
+  /** Item types that fit the slot, as keys into UpgradeOptions.types. */
+  types: string[];
+  /** Skill that the current item's base grants. */
+  grants?: string;
+}
+
+export interface UpgradeType {
   /** Key into UpgradeOptions.affixes. */
   category: string;
+  /** Only bases the character has the level for. ambiguous: others have the same name. */
+  bases: Array<{ name: string; grants?: string; group?: string; ambiguous?: boolean }>;
+  /** Skills to choose from that some of the bases grant. */
+  grants: string[];
 }
 
 export interface UpgradeAffix {
@@ -184,6 +195,7 @@ export interface UpgradeAffix {
 
 export interface UpgradeOptions {
   slots: UpgradeSlot[];
+  types: Record<string, UpgradeType>;
   affixes: Record<string, UpgradeAffix[]>;
 }
 
@@ -196,6 +208,12 @@ export type AttributeMode = "need" | "keep" | "ignore";
 
 export interface UpgradeRequest {
   slot: string;
+  /** Another item type than the current one. */
+  itemType?: string;
+  /** One base type, by name. */
+  base?: string;
+  /** Only items that grant this skill. */
+  grants?: string;
   goal: UpgradeGoal;
   resists: ResistMode;
   attributes: AttributeMode;
@@ -213,6 +231,15 @@ export interface UpgradeSet {
   score: number;
 }
 
+/** Affixes and rolls that beat the current item: all of core, and one of any. */
+export interface UpgradeFocus {
+  roll: number;
+  /** With just those affixes, as in UpgradeSet. */
+  score: number;
+  core: Array<{ id: string; min: number }>;
+  any: Array<{ id: string; min: number }>;
+}
+
 export interface UpgradePlan {
   skills: string[];
   keys: string[];
@@ -223,7 +250,16 @@ export interface UpgradePlan {
   /** Resistances and attributes the item has to bring, as trade site totals. */
   needs: Array<{ id: string; text: string; min: number }>;
   current: string;
+  /** What was asked for, if not just the current item type. */
+  wanted?: string;
+  /** Base type for the search. */
+  baseType?: string;
+  /** Granted skill for the search. */
+  grants?: { id: string; text: string };
   sets: UpgradeSet[];
+  focus?: UpgradeFocus;
+  /** The same with better rolls. */
+  strict?: UpgradeFocus;
   weights: Array<{ id: string; text: string; weight: number; gain: number }>;
 }
 
@@ -264,6 +300,9 @@ export interface UpgradeResult {
   /** Attributes the character would be short of, with the weapon set where it's worst. */
   missing: Array<{ attr: string; short: number; set?: number }>;
   attributesKept: boolean;
+  /** Skills granted by this item only (not in the numbers), or by the current one only. */
+  gains: string[];
+  loses: string[];
   /** Required level, if above the character's. */
   level?: number;
 }
@@ -275,6 +314,7 @@ export interface UpgradeState {
   waitUntil?: number;
   skills?: string[];
   current?: string;
+  wanted?: string;
   goal?: UpgradeGoal;
   resists?: ResistMode;
   attributes?: AttributeMode;

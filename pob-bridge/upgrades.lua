@@ -5,6 +5,8 @@
 --   {"cmd":"upgradePlan","slot":"Weapon 2","weaponSet":1,"skills":["7:1:1"],"mustHave":[{"id":"explicit.stat_123","min":3}]}
 --        "goal":"damage" | "defence" | "both", "resists":"keep" | "total" | "ignore",
 --        "attributes":"need" | "keep" | "ignore"  (default: damage, ignore, need)
+--        "itemType":"Sceptre", "base":"Rattling Sceptre", "grants":"Skeletal Warrior Minion"  (optional:
+--        another type for a weapon slot, one base, only items that grant this skill)
 --       then {"cmd":"upgradeStep"} until "done": the work is split up so comparisons still get
 --       answered in between. The last step returns "sets" (affix combinations worth searching for).
 --   {"cmd":"rateListings","slot":"Weapon 2","weaponSet":1,"skills":["7:1:1"],"goal":..,"resists":..,"attributes":..,"listings":[<trade API entries>]}
@@ -22,6 +24,9 @@ return function(commands, ctx)
 	local ATTRIBUTE_NAMES = { Str = "Strength", Dex = "Dexterity", Int = "Intelligence" }
 	local PSEUDO = "pseudo.pseudo_total_"         -- the trade site's totals over all affixes of an item
 	local SETS = 3                                -- combinations returned
+	local ROLLS = { 0.6, 0.7, 0.8, 0.9, 1 }       -- how good affixes have to be, relative to the pool's
+	local BETTER = 1.02                           -- what a listing with just the asked affixes should reach
+	local ALTERNATIVES = 8                        -- interchangeable affixes in a search
 	local WEIGHTS = 12                            -- single affix scores returned, to show
 
 	local job -- plan in progress; dropped when the character changes
@@ -58,7 +63,137 @@ return function(commands, ctx)
 		for _, s in ipairs(searchableSlots()) do
 			if s.slotName == name then return s end
 		end
-		error("nothing is equipped in " .. tostring(name))
+		error("nothing is equipped in " .. tostring(name), 0)
+	end
+
+	-- -----------------------------------------------------------------------
+	-- Item types and bases to choose from
+	-- -----------------------------------------------------------------------
+	-- PoB's affix data has hardly anything under "Quarterstaff".
+	local function affixRange(entry, category)
+		return entry[category] or (category == "Quarterstaff" and entry["2HWeapon"]) or nil
+	end
+
+	-- The levelled skill a base always grants. Spears, shields etc. grant theirs on every base.
+	local function baseGrants(base)
+		for line in (base.implicit or ""):gmatch("[^\n]+") do
+			local name = line:match("^Grants Skill: Level %(%d+%-%d+%) (.+)$")
+			if name then return name end
+		end
+	end
+
+	-- Trade site ids of granted skills, by name.
+	local skillIds
+	local function grantId(name)
+		if not skillIds then
+			skillIds = {}
+			for _, group in ipairs(LoadModule("Data/TradeSiteStats.lua")) do
+				if group.id == "skill" then
+					for _, entry in ipairs(group.entries) do
+						local skill = entry.text:match("^Grants Skill: Level # (.+)$")
+						if skill and not skillIds[skill] then skillIds[skill] = entry.id end
+					end
+				end
+			end
+		end
+		return skillIds[name]
+	end
+
+	local function hasAffixes(category)
+		for _, entry in pairs(queryMods.Explicit) do
+			if affixRange(entry, category) then return true end
+		end
+		return false
+	end
+
+	local allTypes
+	-- type -> its category and bases. Bases of one name can differ in the skill they grant.
+	local function itemTypes()
+		if allTypes then return allTypes end
+		allTypes = {}
+		for _, base in pairs(data.itemBases) do
+			if not base.hidden and base.name and base.tags then
+				local info = allTypes[base.type]
+				if not info then
+					info = { bases = {}, seen = {}, sample = base }
+					allTypes[base.type] = info
+				end
+				local grants = baseGrants(base)
+				local id = base.name .. "|" .. (grants or "")
+				if not info.seen[id] then
+					info.seen[id] = true
+					info.bases[#info.bases + 1] = { name = base.name, grants = grants, group = base.subType, level = base.req and base.req.level or 1, base = base }
+				end
+			end
+		end
+		for _, info in pairs(allTypes) do
+			table.sort(info.bases, function(a, b)
+				if a.name ~= b.name then return a.name < b.name end
+				return (a.grants or "") < (b.grants or "")
+			end)
+			for i, entry in ipairs(info.bases) do
+				local before, after = info.bases[i - 1], info.bases[i + 1]
+				entry.ambiguous = before and before.name == entry.name or after and after.name == entry.name or nil
+			end
+		end
+		return allTypes
+	end
+
+	-- Types that can go in the slot: just the current one, except for weapons.
+	local function typesFor(slot)
+		if not slot.weaponSet then return { slot.item.type } end
+		local itemsTab = build.itemsTab
+		local offName = slot.base == "Weapon 1" and weaponSetSlotName("Weapon 2", slot.weaponSet)
+		local offSlot = offName and itemsTab.slots[offName]
+		local off = offSlot and itemsTab.items[offSlot.selItemId]
+		local list = {}
+		for name, info in pairs(itemTypes()) do
+			local item = { type = name, base = info.sample, rarity = "RARE" }
+			local _, category = tradeHelpers.getTradeCategory(slot.base, item)
+			local fits = category and itemsTab:IsItemValidForSlot(item, slot.slotName) and (name == "Bow" or not (off and off.type == "Quiver"))
+			if name == slot.item.type or fits and hasAffixes(category) then list[#list + 1] = name end
+		end
+		table.sort(list)
+		return list
+	end
+
+	-- Points the target at what to search for: baseName and base are what test items are made of.
+	local function choose(target, req)
+		local kind = req.itemType or target.item.type
+		local info = itemTypes()[kind]
+		local allowed = false
+		for _, name in ipairs(typesFor(target)) do if name == kind then allowed = true end end
+		if not allowed then error("that item type can't go in this slot", 0) end
+		target.base, target.baseName = target.item.base, target.item.baseName
+		target.sameType = kind == target.item.type
+		if not target.sameType then
+			target.query, target.category = tradeHelpers.getTradeCategory(ctx.baseWeaponSlotName(target.slotName), { type = kind, base = info.sample })
+		end
+		for _, line in ipairs(target.item.implicitModLines) do
+			target.grantLine = target.grantLine or line.line:match("^Grants Skill: Level %d+ .+$")
+		end
+		if target.sameType and not req.base and not req.grants then return end
+
+		-- The best base the character has the level for, out of those asked for.
+		local best
+		for _, entry in ipairs(info and info.bases or {}) do
+			if (not req.base or entry.name == req.base) and (not req.grants or entry.grants == req.grants)
+				and entry.level <= (build.characterLevel or 100) and (not best or entry.level > best.level) then best = entry end
+		end
+		if not best then error("no " .. kind .. " you have the level for is like that", 0) end
+		target.chosen = (req.base or kind) .. (req.grants and " with " .. req.grants or "")
+		target.base, target.baseName = best.base, best.name
+		local level = target.grantLine and best.grants and target.grantLine:match("^Grants Skill: Level (%d+) (.+)$")
+		if not level or not target.grantLine:find(best.grants, 1, true) then level = 20 end
+		target.grantLine = best.grants and ("Grants Skill: Level %s %s"):format(level, best.grants) or nil
+		-- Names shared by several bases are told apart by the skill alone.
+		if req.base and not (best.ambiguous and best.grants) then target.wantBase = req.base end
+		local skill = req.grants or best.ambiguous and req.base and best.grants
+		if skill then
+			local id = grantId(skill)
+			if not id then error("the trade site can't search for " .. skill, 0) end
+			target.wantGrants = { id = id, text = skill }
+		end
 	end
 
 	local function affixText(entry)
@@ -67,32 +202,52 @@ return function(commands, ctx)
 
 	function commands.upgradeSlots()
 		ctx.requireLoaded()
-		local slots, affixes = {}, {}
+		local slots, affixes, types = {}, {}, {}
 		local sets = {}
 		for _, s in ipairs(searchableSlots()) do if s.weaponSet then sets[s.weaponSet] = true end end
 		local several = next(sets, next(sets)) ~= nil
 		for _, s in ipairs(searchableSlots()) do
+			local offered = typesFor(s)
 			slots[#slots + 1] = {
 				slot = s.slotName,
 				label = s.weaponSet and several and ("%s (Set %d)"):format(s.base, s.weaponSet) or s.base,
 				weaponSet = s.weaponSet,
 				item = s.item.name,
 				type = s.item.type,
-				category = s.category,
+				types = offered,
+				grants = baseGrants(s.item.base),
 			}
-			if not affixes[s.category] then
-				local list = {}
-				for _, entry in pairs(queryMods.Explicit) do
-					local range = entry[s.category]
-					if range then
-						list[#list + 1] = { id = entry.tradeMod.id, text = affixText(entry), min = range.min, max = range.max }
+			for _, name in ipairs(offered) do
+				if not types[name] then
+					local info = itemTypes()[name] or { bases = {} }
+					local _, category = tradeHelpers.getTradeCategory(s.base, { type = name, base = info.sample })
+					local bases, grants, seen = {}, {}, {}
+					for _, entry in ipairs(info.bases) do
+						if entry.level <= (build.characterLevel or 100) then
+							bases[#bases + 1] = { name = entry.name, grants = entry.grants, group = entry.group, ambiguous = entry.ambiguous }
+							if entry.grants and not seen[entry.grants] and grantId(entry.grants) then
+								seen[entry.grants] = true
+								grants[#grants + 1] = entry.grants
+							end
+						end
+					end
+					table.sort(grants)
+					types[name] = { category = category, bases = bases, grants = grants }
+					if not affixes[category] then
+						local list = {}
+						for _, entry in pairs(queryMods.Explicit) do
+							local range = affixRange(entry, category)
+							if range then
+								list[#list + 1] = { id = entry.tradeMod.id, text = affixText(entry), min = range.min, max = range.max }
+							end
+						end
+						table.sort(list, function(x, y) return x.text < y.text end)
+						affixes[category] = list
 					end
 				end
-				table.sort(list, function(a, b) return a.text < b.text end)
-				affixes[s.category] = list
 			end
 		end
-		return { slots = slots, affixes = affixes }
+		return { slots = slots, affixes = affixes, types = types }
 	end
 
 	-- -----------------------------------------------------------------------
@@ -114,7 +269,7 @@ return function(commands, ctx)
 			keys = { keys[1] }
 		end
 		-- A purely defensive search works without any.
-		if #keys == 0 and goal ~= "defence" then error("none of your skills does damage with this weapon set") end
+		if #keys == 0 and goal ~= "defence" then error("none of your skills does damage with this weapon set", 0) end
 		return keys
 	end
 
@@ -125,6 +280,43 @@ return function(commands, ctx)
 		return list
 	end
 
+	-- Runs a calculation with the item in the target slot. PoB's preview needs help with two things:
+	--  - It keeps the skill the old item granted. Here it goes, unless the new one has it too, at
+	--    that one's level (PoB still lowers it to what the attributes allow).
+	--  - It takes a sceptre in the main hand for a two-hander and drops the off-hand
+	--    (PathOfBuilding-PoE2 issue 3101).
+	-- fn gets the socket groups that are gone.
+	local function swapped(target, item, fn)
+		local undo, lost = {}, {}
+		if item.base.type == "Sceptre" and not data.weaponTypeInfo.Sceptre then
+			data.weaponTypeInfo.Sceptre = { oneHand = true, melee = false, flag = "Sceptre" }
+			undo[#undo + 1] = function() data.weaponTypeInfo.Sceptre = nil end
+		end
+		for i, group in ipairs(ctx.socketGroups()) do
+			local gem = group.gemList[1]
+			if gem and group.slot == target.slotName and group.sourceItem and group.source == target.item.modSource then
+				local level
+				for _, grant in ipairs(item.grantedSkills or {}) do
+					if grant.skillId == gem.skillId then level = grant.level end
+				end
+				local enabled, before = group.enabled, gem.sourceLevel
+				undo[#undo + 1] = function() group.enabled, gem.sourceLevel = enabled, before end
+				if level then gem.sourceLevel = level else group.enabled, lost[i] = false, gem.nameSpec or "a skill" end
+			end
+		end
+		local ok, result = pcall(fn, lost)
+		for _, f in ipairs(undo) do f() end
+		if not ok then error(result, 0) end
+		return result
+	end
+
+	local function skillWith(target, item, key)
+		return swapped(target, item, function(lost)
+			if lost[ctx.parseKey(key)] then return 0 end
+			return ctx.skillDPS(ctx.calcEntry(key, { repSlotName = target.slotName, repItem = item, weaponSet = target.weaponSet }))
+		end)
+	end
+
 	-- Average DPS change over the skills, as a ratio: 1 = same as now.
 	local function damageScorer(target, keys)
 		return function(item)
@@ -132,7 +324,7 @@ return function(commands, ctx)
 			for _, key in ipairs(keys) do
 				local before = ctx.skillDPS(ctx.baseForEntry(key, target.weaponSet))
 				if before > 0 then
-					local after = ctx.skillDPS(ctx.calcEntry(key, { repSlotName = target.slotName, repItem = item, weaponSet = target.weaponSet }))
+					local after = skillWith(target, item, key)
 					sum, n = sum + after / before, n + 1
 				end
 			end
@@ -141,7 +333,9 @@ return function(commands, ctx)
 	end
 
 	local function calcWith(target, item)
-		return ctx.calc({ repSlotName = target.slotName, repItem = item, weaponSet = target.weaponSet })
+		return swapped(target, item, function()
+			return ctx.calc({ repSlotName = target.slotName, repItem = item, weaponSet = target.weaponSet })
+		end)
 	end
 
 	-- Weapon sets an item in this slot counts for: armour and jewellery are worn with all of them, and
@@ -159,7 +353,10 @@ return function(commands, ctx)
 	end
 
 	local function calcSet(target, set, item)
-		return ctx.calc({ repSlotName = item and target.slotName, repItem = item, weaponSet = set or nil })
+		if not item then return ctx.calc({ weaponSet = set or nil }) end
+		return swapped(target, item, function()
+			return ctx.calc({ repSlotName = target.slotName, repItem = item, weaponSet = set or nil })
+		end)
 	end
 
 	-- How much of an attribute is missing for the gear and gems, 0 if none. Already short of it
@@ -185,7 +382,7 @@ return function(commands, ctx)
 
 	local function addLine(item, line)
 		local list, extra = modLib.parseMod(line)
-		if not list or extra then error("PoB can't read: " .. line) end
+		if not list or extra then error("PoB can't read: " .. line, 0) end
 		table.insert(item.explicitModLines, { line = line, modList = list, extra = extra, modTags = {} })
 	end
 
@@ -210,7 +407,8 @@ return function(commands, ctx)
 	end
 
 	local function testItem(target, lines)
-		return new("Item"):Item("Rarity: RARE\nUpgrade Test\n" .. target.item.baseName .. "\nQuality: 20\nImplicits: 0\n" .. table.concat(lines, "\n"))
+		return new("Item"):Item("Rarity: RARE\nUpgrade Test\n" .. target.baseName .. "\nQuality: 20\n"
+			.. (target.grantLine and "Implicits: 1\n" .. target.grantLine or "Implicits: 0") .. "\n" .. table.concat(lines, "\n"))
 	end
 
 	local function average(line)
@@ -227,13 +425,21 @@ return function(commands, ctx)
 		return n > 0 and sum / n or 1
 	end
 
+	-- The line with its numbers at a share of their value.
+	local function scaled(line, roll)
+		return (line:gsub("%d+%.?%d*", function(num)
+			local value = tonumber(num) * roll
+			return num:find("%.") and ("%.2f"):format(value) or tostring(math.max(1, math.floor(value + 0.5)))
+		end))
+	end
+
 	local function entryFor(hash)
 		return queryMods.Explicit[tostring(hash)] or queryMods.Explicit[hash]
 	end
 
 	-- One candidate per affix group, at a good but findable tier: the second best at this level.
 	local function affixPool(target, level)
-		local tags = target.item.base.tags
+		local tags = target.base.tags
 		local groups = {}
 		for _, mod in pairs(data.itemMods.Item) do
 			if CANDIDATES[mod.type] and (mod.level or 0) <= level and mod.weightKey and mod.tradeHashes then
@@ -261,8 +467,8 @@ return function(commands, ctx)
 				for _, line in ipairs(lines) do
 					local text = average(line)
 					affix.lines[#affix.lines + 1] = text
-					if entry and entry[target.category] then
-						affix.stats[#affix.stats + 1] = { id = entry.tradeMod.id, text = affixText(entry), value = tradeValue(text) }
+					if entry and affixRange(entry, target.category) then
+						affix.stats[#affix.stats + 1] = { id = entry.tradeMod.id, text = affixText(entry), value = tradeValue(text), line = text }
 					end
 				end
 			end
@@ -285,7 +491,7 @@ return function(commands, ctx)
 			end
 		end
 		for _, entry in pairs(queryMods.Explicit) do
-			local range = entry[target.category]
+			local range = affixRange(entry, target.category)
 			if entry.tradeMod.id == want.id and range then
 				local value = math.max(want.min or 0, math.ceil((range.min + range.max) / 2))
 				local text = affixText(entry)
@@ -293,18 +499,19 @@ return function(commands, ctx)
 				return { name = line, lines = { line }, stats = { { id = want.id, text = text, value = value } }, id = want.id, min = want.min }
 			end
 		end
-		error("that affix can't appear on this item type")
+		error("that affix can't appear on this item type", 0)
 	end
 
 	-- What the new item has to bring so that nothing is lost: resistances (depending on what the
 	-- user wants) and attributes that the other gear and gems need. As trade site totals.
 	local function itemNeeds(target, resists, attributes)
 		local base = ctx.calc({ weaponSet = target.weaponSet })
+		-- The runes in the current item are copied to a new one of the same type.
+		local runeLines = target.sameType and target.item.runeModLines or {}
 		-- Its own requirements don't count: those are limited separately.
 		local without = calcWith(target, testItem(target, { "100% reduced Attribute Requirements" }))
-		-- The runes in the current item are copied to the new one.
 		local runes = { Fire = 0, Cold = 0, Lightning = 0, Chaos = 0 }
-		for _, mod in ipairs(target.item.runeModLines or {}) do
+		for _, mod in ipairs(runeLines) do
 			local amount, kind = mod.line:match("([%d%.]+)%% to (.-) Resistance")
 			if amount then
 				for element in pairs(runes) do
@@ -351,7 +558,7 @@ return function(commands, ctx)
 			for _, attr in ipairs(ATTRIBUTES) do
 				local name = ATTRIBUTE_NAMES[attr]
 				local runeAmount = 0
-				for _, mod in ipairs(target.item.runeModLines or {}) do
+				for _, mod in ipairs(runeLines) do
 					local amount, kind = mod.line:match("^%+(%d+) to (.+)$")
 					if amount and (kind:find(name) or kind == "all Attributes") then runeAmount = runeAmount + tonumber(amount) end
 				end
@@ -361,16 +568,16 @@ return function(commands, ctx)
 		return needs, suffixes
 	end
 
-	local function planWork(target, keys, mustHave, level, goal, reserved)
+	local function planWork(target, keys, mustHave, level, goal, reserved, resists)
 		local damage = damageScorer(target, keys)
 		local evaluations = 0
 		local base = ctx.calc({ weaponSet = target.weaponSet })
 		-- Other gear or the needs above take care of the resistances the current item has, so
-		-- affixes are judged with those in place.
+		-- affixes are judged with those in place. Chaos only when it's kept: ratings count its loss.
 		local resistLines = {}
 		if goal ~= "damage" then
 			local without = calcWith(target, testItem(target, {}))
-			for _, element in ipairs({ "Fire", "Cold", "Lightning", "Chaos" }) do
+			for _, element in ipairs(resists == "keep" and { "Fire", "Cold", "Lightning", "Chaos" } or ELEMENTS) do
 				local amount = math.floor(resistTotal(base, element) - resistTotal(without, element) + 0.5)
 				if amount ~= 0 then resistLines[#resistLines + 1] = resistLine(element, amount) end
 			end
@@ -404,7 +611,7 @@ return function(commands, ctx)
 			end
 		end
 		if side.Prefix > MAX_SIDE or side.Suffix > MAX_SIDE then
-			error("no item can have all of those affixes: at most 3 prefixes and 3 suffixes")
+			error("no item can have all of those affixes: at most 3 prefixes and 3 suffixes", 0)
 		end
 
 		-- Leave room for the resistances and attributes the item has to have.
@@ -413,6 +620,9 @@ return function(commands, ctx)
 
 		-- Score single affixes on a blank item: that ranks listings better than on the current one.
 		local blank = rate({})
+		if target.chosen and goal ~= "defence" and damage(testItem(target, {})) == 0 then
+			error(("your skills (%s) do no damage with %s: pick others in Settings, or improve effective HP"):format(table.concat(labelsOf(keys), ", "), target.chosen), 0)
+		end
 		job.total = #pool
 		for i, affix in ipairs(pool) do
 			affix.gain = rate({ affix }) - blank
@@ -496,6 +706,60 @@ return function(commands, ctx)
 			end
 		end
 
+		-- What to search for: affixes and rolls that beat the current item by themselves, going by the
+		-- best combination. All but its least valuable affix, plus one of those that can take its place.
+		-- Sorted by price, a search that lets worse items through only finds the cheapest of those.
+		local function focusAt(roll)
+			local kept, last = {}, nil
+			for _, affix in ipairs(picked[1].affixes) do
+				if affix.gain and not affix.id and (not last or affix.gain < last.gain) then last = affix end
+			end
+			if not last then return end
+			local function at(affix)
+				local lines = {}
+				for i, line in ipairs(affix.lines) do lines[i] = scaled(line, roll) end
+				return { lines = lines }
+			end
+			local function value(stat) return tradeValue(scaled(stat.line, roll)) end
+			local core, order, groups = {}, {}, {}
+			for _, affix in ipairs(picked[1].affixes) do
+				if affix ~= last then
+					kept[#kept + 1] = at(affix)
+					if affix.group then groups[affix.group] = true end
+					for _, stat in ipairs(not affix.id and affix.stats or {}) do
+						if not core[stat.id] then
+							core[stat.id] = { id = stat.id, min = 0 }
+							order[#order + 1] = core[stat.id]
+						end
+						core[stat.id].min = core[stat.id].min + value(stat)
+					end
+				end
+			end
+			kept[#kept + 1] = at(last)
+			local best = rate(kept)
+			local any = {}
+			for _, affix in ipairs(candidates) do
+				if #any < ALTERNATIVES and not groups[affix.group] and #affix.stats == 1 and not core[affix.stats[1].id] then
+					kept[#kept] = at(affix)
+					if affix == last or rate(kept) >= BETTER then any[#any + 1] = { id = affix.stats[1].id, min = value(affix.stats[1]) } end
+				end
+			end
+			return { roll = roll, score = best, core = order, any = any }
+		end
+		local focus, strict
+		if picked[1] then
+			for i, roll in ipairs(ROLLS) do
+				focus = focusAt(roll)
+				if not focus then break end
+				if focus.score >= BETTER then
+					-- For when there's plenty of those: better ones.
+					local more = ROLLS[math.min(#ROLLS, i + 2)]
+					if more > roll then strict = focusAt(more) end
+					break
+				end
+			end
+		end
+
 		local sets = {}
 		for i, s in ipairs(picked) do
 			local stats, order, names = {}, {}, {}
@@ -516,7 +780,7 @@ return function(commands, ctx)
 			sets[i] = { affixes = names, stats = order, score = s.score }
 		end
 		table.sort(sets, function(a, b) return a.score > b.score end)
-		return { sets = sets, weights = weights, blank = blank }
+		return { sets = sets, weights = weights, blank = blank, focus = focus, strict = strict }
 	end
 
 	-- Highest attributes a listing may ask for: what the character has without the current item,
@@ -525,7 +789,7 @@ return function(commands, ctx)
 		local limits = {}
 		for _, set in ipairs(setsWith(target)) do
 			local out = calcSet(target, set, testItem(target, {}))
-			local martial = target.item.base.weapon and out.GlobalWeaponAttributeRequirements
+			local martial = target.base.weapon and out.GlobalWeaponAttributeRequirements
 			local mult = martial or out.GlobalItemAttributeRequirements or 1
 			if mult <= 0 then mult = 1e-6 end
 			for _, attr in ipairs(ATTRIBUTES) do
@@ -542,21 +806,33 @@ return function(commands, ctx)
 	function commands.upgradePlan(req)
 		ctx.requireLoaded()
 		local target = findSlot(req.slot)
+		choose(target, req)
 		local goal = req.goal or "damage"
 		local keys = skillsFor(target, req.skills, goal)
 		local level = build.characterLevel or 100
 		local mustHave = type(req.mustHave) == "table" and req.mustHave or {}
 		local needs, reserved = itemNeeds(target, req.resists, req.attributes or "need")
+		local limits = requirementLimits(target)
+		if target.chosen and req.base and req.attributes ~= "ignore" then
+			for _, attr in ipairs(ATTRIBUTES) do
+				local asks = target.base.req and target.base.req[attr:lower()] or 0
+				if asks > limits[attr:lower()] then
+					error(("%s needs %d %s, and you can use items that need up to %d. Pick another base, or set Attributes to ignore"):format(
+						req.base, asks, ATTRIBUTE_NAMES[attr], limits[attr:lower()]), 0)
+				end
+			end
+		end
 		job = { count = 0 }
-		job.co = coroutine.create(function() return planWork(target, keys, mustHave, level, goal, reserved) end)
+		job.co = coroutine.create(function() return planWork(target, keys, mustHave, level, goal, reserved, req.resists) end)
 		return {
 			skills = labelsOf(keys), keys = keys, query = target.query, category = target.category,
-			level = level, limits = requirementLimits(target), needs = needs, current = target.item.name,
+			level = level, limits = limits, needs = needs, current = target.item.name,
+			wanted = target.chosen, baseType = target.wantBase, grants = target.wantGrants,
 		}
 	end
 
 	function commands.upgradeStep()
-		if not job then error("the search was dropped because your character was reloaded") end
+		if not job then error("the search was dropped because your character was reloaded", 0) end
 		local stopAt = os.clock() + STEP_MS / 1000
 		repeat
 			local ok, result = coroutine.resume(job.co)
@@ -585,6 +861,15 @@ return function(commands, ctx)
 			if not items or not items[1] then error(err or "unreadable listing", 0) end
 			requests.text = items[1].item_string
 		end)
+		-- The site lists granted skills apart from the implicits, and PoB's converter skips them.
+		local item = entry.item
+		if type(item) == "table" and type(item.grantedSkills) == "table" then
+			item.implicitMods = item.implicitMods or {}
+			for _, grant in ipairs(item.grantedSkills) do
+				local text = grant.values and grant.values[1] and grant.values[1][1]
+				if text then table.insert(item.implicitMods, 1, { description = "Grants Skill: " .. text }) end
+			end
+		end
 		entry.listing = entry.listing or {}
 		entry.listing.price = entry.listing.price or {}
 		entry.listing.account = entry.listing.account or {}
@@ -611,11 +896,10 @@ return function(commands, ctx)
 				local item = ctx.pasteForSlot(raw, target.slotName)
 				if not item.base then error("PoB doesn't know this item", 0) end
 				if not build.itemsTab:IsItemValidForSlot(item, target.slotName) then error("doesn't fit this slot", 0) end
-				local function override() return { repSlotName = target.slotName, repItem = item, weaponSet = set } end
-				local out = ctx.calc(override())
+				local out = calcWith(target, item)
 				local skills = {}
 				for k, key in ipairs(keys) do
-					skills[k] = { key = key, label = labels[k], before = ctx.skillDPS(ctx.baseForEntry(key, set)), after = ctx.skillDPS(ctx.calcEntry(key, override())) }
+					skills[k] = { key = key, label = labels[k], before = ctx.skillDPS(ctx.baseForEntry(key, set)), after = skillWith(target, item, key) }
 				end
 				local core = {}
 				for _, s in ipairs(ctx.coreStats) do
@@ -638,6 +922,20 @@ return function(commands, ctx)
 					end
 				end
 				for _, attr in ipairs(ATTRIBUTES) do missing[#missing + 1] = worst[attr] end
+				-- Sceptres have Spirit, which running auras and minions may need.
+				local free = out.SpiritUnreserved or 0
+				if free < 0 and (base.SpiritUnreserved or 0) >= 0 then
+					missing[#missing + 1] = { attr = "Spirit", short = math.ceil(-free) }
+				end
+				-- Skills that come and go with the item. New ones aren't in the numbers.
+				local gains, loses = {}, {}
+				swapped(target, item, function(lost) for _, name in pairs(lost) do loses[#loses + 1] = name end end)
+				for _, grant in ipairs(item.grantedSkills or {}) do
+					local had = false
+					for _, old in ipairs(target.item.grantedSkills or {}) do had = had or old.skillId == grant.skillId end
+					local skill = data.skills[grant.skillId]
+					if not had and skill then gains[#gains + 1] = skill.name end
+				end
 				local level = item.requirements and item.requirements.level or 0
 				-- Resistances, uncapped: what there is to move around.
 				local kept, net, changes = true, 0, {}
@@ -656,7 +954,7 @@ return function(commands, ctx)
 				return { score = goalScore(goal, dps, ehp), damage = dps, defence = ehp,
 					ehp = { before = before, after = after, now = out.TotalEHP or 0 },
 					resists = { kept = kept, net = net, changes = changes },
-					skills = skills, core = core, missing = missing,
+					skills = skills, core = core, missing = missing, gains = gains, loses = loses,
 					attributesKept = req.attributes ~= "keep" or attributesKept,
 					level = level > (build.characterLevel or 100) and level or nil }
 			end)

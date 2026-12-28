@@ -1,6 +1,6 @@
 // The upgrade finder: plan affix combinations with PoB, search for them, rate every listing.
 import { EventEmitter } from "node:events";
-import type { UpgradePlan, UpgradeRequest, UpgradeResult, UpgradeSet, UpgradeState } from "../../shared/types";
+import type { UpgradeFocus, UpgradePlan, UpgradeRequest, UpgradeResult, UpgradeSet, UpgradeState } from "../../shared/types";
 import { FETCH_SIZE, TradeError, type TradeClient } from "./client";
 import { buildSearch, itemSearchId, type Strictness } from "./query";
 
@@ -8,17 +8,17 @@ import { buildSearch, itemSearchId, type Strictness } from "./query";
 const FIRST = 20;
 /** After those, one request per this long. A burst got us locked out by a limit the site doesn't list. */
 const PACE_MS = 8000;
-/** The site names 100 at most, cheapest first. With far more for sale the good ones are never seen. */
-const TOO_MANY = 300;
+/** The site names 50 at most (seen in real runs), cheapest first. With far more for sale the good ones are never seen. */
+const TOO_MANY = 150;
 const ENOUGH = 20;
 const CACHE_MS = 10 * 60 * 1000;
 
 type Rating = Pick<UpgradeRequest, "slot" | "goal" | "resists" | "attributes">;
-type Rated = Pick<UpgradeResult, "score" | "damage" | "defence" | "ehp" | "resists" | "skills" | "core" | "missing" | "attributesKept" | "level">;
+type Rated = Pick<UpgradeResult, "score" | "damage" | "defence" | "ehp" | "resists" | "skills" | "core" | "missing" | "attributesKept" | "gains" | "loses" | "level">;
 
 export interface FinderBridge {
   upgradePlan(req: UpgradeRequest, skills: string[]): Promise<UpgradePlan>;
-  upgradeStep(): Promise<{ done: boolean; phase?: string; count?: number; total?: number; sets?: UpgradeSet[]; weights?: UpgradePlan["weights"] }>;
+  upgradeStep(): Promise<{ done: boolean; phase?: string; count?: number; total?: number; sets?: UpgradeSet[]; weights?: UpgradePlan["weights"]; focus?: UpgradeFocus; strict?: UpgradeFocus }>;
   rateListings(req: Rating, skills: string[], listings: unknown[]): Promise<Array<Rated & { error?: string }>>;
 }
 
@@ -30,7 +30,13 @@ const plain = (s: unknown) => String(s ?? "").replace(/\[(?:[^\]|]*\|)?([^\]]*)\
 const modLines = (mods: unknown): string[] =>
   Array.isArray(mods) ? mods.map((m) => plain(typeof m === "string" ? m : (m as any)?.description)).filter(Boolean) : [];
 
-/** The site sends up to 100 ids, cheapest first. */
+const focus = (f: UpgradeFocus | undefined): UpgradeFocus | undefined => f && { ...f, core: list(f.core), any: list(f.any) };
+
+/** The site lists granted skills apart from the other implicits. */
+const grantedSkills = (item: any): string[] =>
+  list<any>(item?.grantedSkills).map((g) => plain(g?.values?.[0]?.[0])).filter(Boolean).map((s) => `Grants Skill: ${s}`);
+
+/** The site sends up to 50 ids, cheapest first. */
 export function pickListings(ids: string[], size: number): string[] {
   const cheapest = Math.min(size / 2, ids.length);
   const rest = ids.slice(cheapest);
@@ -90,12 +96,12 @@ export class UpgradeFinder extends EventEmitter {
     await this.run(async (signal) => {
       const plan = await this.plan(req, skills, signal);
       if (!plan.sets.length) throw new Error(`No affix on this item type improves your ${{ damage: "damage", defence: "effective HP", both: "damage or effective HP" }[req.goal]}.`);
-      this.set({ skills: plan.skills, current: plan.current, goal: req.goal, resists: req.resists, attributes: req.attributes, needs: plan.needs, weights: plan.weights.slice(0, 8).map((w) => ({ text: w.text, gain: w.gain })),
+      this.set({ skills: plan.skills, current: plan.current, wanted: plan.wanted, goal: req.goal, resists: req.resists, attributes: req.attributes, needs: plan.needs, weights: plan.weights.slice(0, 8).map((w) => ({ text: w.text, gain: w.gain })),
         sets: plan.sets.map((s) => ({ affixes: s.affixes, predicted: s.score })) });
 
       const search = async (strictness: Strictness): Promise<Found> => {
         try {
-          return await this.search(buildSearch(plan, plan.sets, req, strictness, this.simple), league, signal);
+          return await this.search(buildSearch(plan, req, strictness, this.simple), league, signal);
         } catch (err) {
           if (this.simple || !(err instanceof TradeError) || err.code !== "rejected" || !/complex/i.test(err.message)) throw err;
           this.log("upgrades: too complex, using fewer filters");
@@ -107,7 +113,7 @@ export class UpgradeFinder extends EventEmitter {
       // One more search at most: with lower rolls if nothing is for sale, or better ones if there's
       // so much that the site would only name the cheapest.
       if (!found.total) found = await search("loose");
-      else if (req.goal !== "damage" && found.total > TOO_MANY) {
+      else if (plan.strict && found.total > TOO_MANY) {
         const better = await search("strict");
         if (better.total >= ENOUGH) found = better;
       }
@@ -148,7 +154,7 @@ export class UpgradeFinder extends EventEmitter {
     for (;;) {
       if (signal.aborted) throw new TradeError("stopped", "Stopped.");
       const step = await this.bridge.upgradeStep();
-      if (step.done) return { ...plan, needs: list(plan.needs), keys: list(plan.keys), skills: list(plan.skills), sets: list(step.sets), weights: list(step.weights) };
+      if (step.done) return { ...plan, needs: list(plan.needs), keys: list(plan.keys), skills: list(plan.skills), sets: list(step.sets), weights: list(step.weights), focus: focus(step.focus), strict: focus(step.strict) };
       this.set({ message: step.phase === "affixes" ? `Scoring affixes… ${step.count ?? 0} of ${step.total ?? "?"}` : "Trying combinations…" });
     }
   }
@@ -162,7 +168,7 @@ export class UpgradeFinder extends EventEmitter {
     const hit = this.cache.get(key);
     if (hit && Date.now() - hit.at < CACHE_MS) return hit;
     const reply = await this.client.search(league, body, signal, this.waiting("Searching…"));
-    this.log("upgrades: search total", reply.total, JSON.stringify(body));
+    this.log("upgrades: search total", reply.total, "named", reply.result.length, JSON.stringify(body));
     const found: Found = { at: Date.now(), body, id: reply.id, total: reply.total, left: reply.result, listings: [] };
     this.cache.set(key, found);
     if (this.cache.size > 30) this.cache.delete(this.cache.keys().next().value!);
@@ -170,7 +176,7 @@ export class UpgradeFinder extends EventEmitter {
   }
 
   /**
-   * Fetches and rates everything the search named (up to 100): the first 20 right away, the rest
+   * Fetches and rates everything the search named (up to 50): the first 20 right away, the rest
    * slowly. Rated after every request, so stopping halfway loses nothing.
    */
   private async look(signal: AbortSignal): Promise<void> {
@@ -224,7 +230,7 @@ export class UpgradeFinder extends EventEmitter {
       online: !!listing?.account?.online,
       whisper: typeof listing?.whisper === "string" ? listing.whisper : undefined,
       corrupted: !!item.corrupted,
-      implicits: [...modLines(item.enchantMods), ...modLines(item.runeMods), ...modLines(item.implicitMods)],
+      implicits: [...grantedSkills(item), ...modLines(item.enchantMods), ...modLines(item.runeMods), ...modLines(item.implicitMods)],
       mods: ["fracturedMods", "explicitMods", "craftedMods", "desecratedMods"].flatMap((k) => modLines(item[k])),
       score: rated.score,
       damage: rated.damage,
@@ -235,6 +241,8 @@ export class UpgradeFinder extends EventEmitter {
       core: rated.core,
       missing: list(rated.missing),
       attributesKept: rated.attributesKept,
+      gains: list(rated.gains),
+      loses: list(rated.loses),
       level: rated.level,
     };
   }

@@ -34,8 +34,11 @@ that raise your damage, effective HP or both, with choices for resistances, attr
 affixes and price. PoB scores the affixes and combinations the item type can have, then calculates
 every listing found with your character.
 
+Weapon slots can also be searched for another item type, and every slot for one base or, for
+sceptres, staves, wands and the like, for the skill the base grants.
+
 It uses the trade site's own search, without logging in. That isn't an official API and could
-stop working. A run is one to three searches, then up to 100 listings, ten at a time. The app
+stop working. A run is one to three searches, then up to 50 listings (all the site names), ten at a time. The app
 stays under the site's rate limits and stops when the site asks it to wait.
 
 ## Trade site addon (Firefox, Chrome)
@@ -136,7 +139,8 @@ into `vendor/`. The one thing it downloads is two small headless stubs from PoB'
 | `npm run typecheck` | TypeScript check |
 | `npm run sync-pob` | Sync the PoB2 copy after a PoB update |
 | `node ../tools/addon-test/run.mjs` | Test the addon in a throwaway Firefox (`--chrome`: Chrome) with a mock trade page (build first) |
-| `node ../tools/upgrade-test/run.mjs` | Test Find upgrades against a mock trade site (`--defence`: armour and jewellery) |
+| `node ../tools/upgrade-test/run.mjs` | Test Find upgrades against a mock trade site (`--defence`: armour and jewellery, `--sceptre`: item types and bases) |
+| `node ../pob-bridge/test-sceptres.mjs` | Test granted skills and bases against really equipping them |
 | `node ../tools/upgrade-test/limits.mjs` | Test the rate limiter |
 | `npm run dist` | Build the exe (folder) into `release/` |
 | `node ../pob-bridge/try.mjs ../pob-bridge/test-items/helmet.txt 5` | Compare an item from the command line |

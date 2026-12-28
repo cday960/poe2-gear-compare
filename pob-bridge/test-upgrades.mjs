@@ -35,9 +35,9 @@ const pct = (r) => `${r >= 1 ? "+" : ""}${((r - 1) * 100).toFixed(1)}%`;
 try {
   await ready;
   const { skills } = await call("load", { path: character });
-  const { slots, affixes } = await call("upgradeSlots");
+  const { slots, affixes, types } = await call("upgradeSlots");
   console.log("  slots:", slots.map((s) => `${s.label} = ${s.type}`).join(", "));
-  check("weapons and armour are offered", slots.length > 3 && slots.every((s) => affixes[s.category]?.length > 5));
+  check("weapons and armour are offered", slots.length > 3 && slots.every((s) => affixes[types[s.type].category]?.length > 5));
   const main = skills.find((k) => k.isMain);
   const target = slots.find((s) => s.slot === process.argv[2]) ?? slots.find((s) => s.weaponSet === 1) ?? slots[0];
   const args = { slot: target.slot, skills: [main.key] };
@@ -54,6 +54,9 @@ try {
   const locked = await plan({ ...args, mustHave: [{ id: want.id, min: 1 }] });
   check("must-have affix is in every set", locked.sets.length > 0 && locked.sets.every((s) => s.stats.some((x) => x.id === want.id && x.required === 1)), want.text);
   check("an affix from another item type is refused", /can't appear/.test(await fails(plan({ ...args, mustHave: [{ id: "explicit.stat_1", min: 1 }] }))));
+  // Shown to the user as they are, so without the "file:line:" Lua puts in front.
+  const messages = [await fails(plan({ ...args, mustHave: [{ id: "explicit.stat_1", min: 1 }] })), await fails(call("upgradePlan", { ...args, slot: "Nowhere" })), await fails(call("compare", { itemText: "not an item" }))];
+  check("error messages have no file path", messages.every((m) => m && !/\.lua/.test(m)), messages.join(" / "));
 
   // The rating has to agree with Ctrl+G. Listings are written the way the trade API sends them.
   const listing = (mods, more = {}) => ({ id: "x", listing: { price: { amount: 1, currency: "divine", type: "~price" }, account: { name: "a" } },
@@ -118,6 +121,39 @@ try {
       const short = await rateRing([exact[0].replace(/\d+/, (n) => Math.max(0, n - 2)), ...exact.slice(1), "+10 to maximum Life"], { goal: "defence", resists: "keep" });
       check("a bit less isn't", !short.resists.kept || short.missing?.length > 0);
     }
+  }
+
+  // What gets searched for: an item with just those affixes and rolls has to be an upgrade, whichever
+  // of the alternatives it has. Otherwise the cheapest listings found are all worse.
+  let better = 0;
+  for (const s of slots.filter((x) => ["Two Hand Sword", "Belt", "Gloves", "Boots", "Helmet", "Amulet"].includes(x.type) && x.weaponSet !== 2)) {
+    const goal = s.weaponSet ? "damage" : "defence";
+    const p = await plan({ slot: s.slot, skills: [main.key], goal, resists: "ignore", attributes: "ignore" });
+    const texts = Object.fromEntries(p.weights.map((w) => [w.id, w.text]));
+    const atLeast = ({ id, min }) => {
+      const nums = texts[id].match(/\d+(\.\d+)?/g).map(Number);
+      const share = min / (/\d+ to \d+/.test(texts[id]) ? (nums[0] + nums[1]) / 2 : nums[0]);
+      return texts[id].replace(/\d+(\.\d+)?/g, (n) => Math.ceil(n * share));
+    };
+    for (const [what, f] of [["searched for", p.focus], ["when there's plenty", p.strict]]) {
+      if (!f || f.score < 1.02) continue;
+      const core = Array.isArray(f.core) ? f.core : [];
+      if (!f.any.length || [...core, ...f.any].some((x) => !texts[x.id])) { console.log(`  ${s.label}: not checked, no text for an affix`); continue; }
+      const listings = f.any.map((a) => ["Rarity: Rare", "Test Listing", s.item.split(", ").at(-1), "--------", "Item Level: 80", "--------", ...[...core, a].map(atLeast)].join("\n"));
+      const { results } = await call("rateListings", { slot: s.slot, skills: [main.key], goal, resists: "ignore", attributes: "ignore", asText: true, listings });
+      better++;
+      check(`${s.label}, ${what}: every match is an upgrade`, results.every((r) => r.score > 1.005), `${core.map(atLeast).join(" + ")} + 1 of ${f.any.length}: ${results.map((r) => r.error ?? pct(r.score)).join(" ")}`);
+    }
+  }
+  check("searches were checked", better >= 4, `${better}`);
+  // Chaos resistance that the item has to keep is asked for already, so it's no improvement. Otherwise it is one.
+  for (const s of slots.filter((x) => x.type === "Amulet")) {
+    const chaos = async (resists) => {
+      const p = await plan({ slot: s.slot, skills: [main.key], goal: "defence", resists, attributes: "ignore" });
+      return { blank: p.blank, needs: (Array.isArray(p.needs) ? p.needs : []).some((n) => /chaos/.test(n.id)) };
+    };
+    const [keep, ignore] = [await chaos("keep"), await chaos("ignore")];
+    check(`${s.label}: chaos resistance is in place only when it's kept`, keep.needs ? keep.blank > ignore.blank + 0.005 : Math.abs(keep.blank - ignore.blank) < 0.005, `needed ${keep.needs}, ${pct(keep.blank)} / ${pct(ignore.blank)}`);
   }
 
   // Attributes, on every slot that has a normal base: exactly what's asked for keeps them all.

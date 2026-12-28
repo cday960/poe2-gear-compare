@@ -417,17 +417,19 @@ ipcMain.handle("upgrades:stop", () => finder.stop());
 ipcMain.handle("upgrades:more", () => {
   if (character.current && !pobUpdating()) void finder.more();
 });
+/** Opens a search on the trade site. Tests must not open the real one. */
+async function openTradeSearch(league: string, id: string): Promise<void> {
+  const url = tradeSearchUrl(league, id);
+  if (process.env.TRADE_MOCK_HOST && !app.isPackaged) log("upgrades: would open", url);
+  else await shell.openExternal(url);
+}
 ipcMain.handle("upgrades:open", async () => {
   const id = finder.state.search?.id;
-  if (id && character.current) await shell.openExternal(tradeSearchUrl(character.current.character.league, id));
+  if (id && character.current) await openTradeSearch(character.current.character.league, id);
 });
 ipcMain.handle("upgrades:find", async (_e, listing: string) => {
   const id = finder.searchIdFor(listing);
-  if (!id || !character.current) return;
-  const url = tradeSearchUrl(character.current.character.league, id);
-  // Tests must not open the real site.
-  if (process.env.TRADE_MOCK_HOST && !app.isPackaged) log("upgrades: would open", url);
-  else await shell.openExternal(url);
+  if (id && character.current) await openTradeSearch(character.current.character.league, id);
 });
 ipcMain.handle("upgrades:whisper", (_e, id: string) => {
   const whisper = finder.state.results.find((r) => r.id === id)?.whisper;

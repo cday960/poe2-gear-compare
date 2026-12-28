@@ -358,15 +358,15 @@ function commands.load(req)
 	local body = req.json
 	if not body then
 		local f, err = io.open(req.path, "rb")
-		if not f then error("cannot open " .. tostring(req.path) .. ": " .. tostring(err)) end
+		if not f then error("cannot open " .. tostring(req.path) .. ": " .. tostring(err), 0) end
 		body = f:read("*a")
 		f:close()
 	end
 	local data = dkjson.decode(body)
-	if type(data) ~= "table" then error("file is not valid JSON") end
+	if type(data) ~= "table" then error("file is not valid JSON", 0) end
 	local char = data.character or data
 	if not char.equipment or not char.passives then
-		error("JSON has no character equipment/passives (was the last PoB download a character list?)")
+		error("JSON has no character equipment/passives (was the last PoB download a character list?)", 0)
 	end
 
 	newBuild()
@@ -395,14 +395,14 @@ end
 
 -- Change overlay config (e.g. {"resistancePenalty": -15}) without re-importing.
 function commands.config(req)
-	if not loaded then error("no character loaded") end
+	if not loaded then error("no character loaded", 0) end
 	applyConfig(req.config)
 	refreshCalculator()
 	return { skills = commands.skills().skills, defence = commands.defence().defence }
 end
 
 function commands.defence()
-	if not loaded then error("no character loaded") end
+	if not loaded then error("no character loaded", 0) end
 	return {
 		defence = {
 			resists = currentResists(),
@@ -413,7 +413,7 @@ function commands.defence()
 end
 
 function commands.skills()
-	if not loaded then error("no character loaded") end
+	if not loaded then error("no character loaded", 0) end
 	local list = {}
 	for _, e in ipairs(listEntries()) do
 		local group = socketGroups()[e.i]
@@ -432,8 +432,8 @@ function commands.skills()
 end
 
 function commands.compare(req)
-	if not loaded then error("no character loaded") end
-	if type(req.itemText) ~= "string" or req.itemText == "" then error("itemText is required") end
+	if not loaded then error("no character loaded", 0) end
+	if type(req.itemText) ~= "string" or req.itemText == "" then error("itemText is required", 0) end
 
 	-- Same path PoB uses for Ctrl+V into the Items tab.
 	local itemsTab = build.itemsTab
@@ -441,7 +441,7 @@ function commands.compare(req)
 	local raw = req.itemText:gsub("\r\n", "\n")
 	itemsTab:CreateDisplayItemFromRaw(raw, true)
 	local item = itemsTab.displayItem
-	if not item or not item.base then error("PoB could not parse this item") end
+	if not item or not item.base then error("PoB could not parse this item", 0) end
 
 	local wanted = req.skills
 	if type(wanted) ~= "table" or #wanted == 0 then wanted = { build.mainSocketGroup } end
@@ -545,7 +545,7 @@ local upgradeContext = {
 	topSkills = topSkills,
 	pasteForSlot = pasteForSlot,
 	calc = function(override) return calcFunc(override) end,
-	requireLoaded = function() if not loaded then error("no character loaded") end end,
+	requireLoaded = function() if not loaded then error("no character loaded", 0) end end,
 }
 dofile((arg[0]:match("^(.*[/\\])") or "") .. "upgrades.lua")(commands, upgradeContext)
 do

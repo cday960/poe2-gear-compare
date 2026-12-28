@@ -116,7 +116,7 @@ export class PobBridge extends EventEmitter {
 
   async upgradePlan(req: UpgradeRequest, skills: string[]): Promise<UpgradePlan> {
     await this.whenReady();
-    return this.call("upgradePlan", { slot: req.slot, skills, mustHave: req.mustHave, goal: req.goal, resists: req.resists, attributes: req.attributes });
+    return this.call("upgradePlan", { slot: req.slot, itemType: req.itemType, base: req.base, grants: req.grants, skills, mustHave: req.mustHave, goal: req.goal, resists: req.resists, attributes: req.attributes });
   }
 
   /** Works on the plan for a moment. Call until it's done; other requests are answered in between. */

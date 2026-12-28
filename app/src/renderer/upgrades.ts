@@ -1,5 +1,5 @@
 // "Find upgrades" tab: pick a slot and must-have affixes, then see real listings ranked by DPS.
-import type { AppState, Settings, UpgradeAffix, UpgradeOptions, UpgradeRequest, UpgradeResult, UpgradeSlot, UpgradeState } from "../shared/types";
+import type { AppState, Settings, UpgradeAffix, UpgradeOptions, UpgradeRequest, UpgradeResult, UpgradeSlot, UpgradeState, UpgradeType } from "../shared/types";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const nf = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
@@ -20,9 +20,9 @@ const percent = (ratio: number) => `${ratio >= 1 ? "+" : "−"}${Math.abs((ratio
 const signed = (n: number) => `${n > 0 ? "+" : "−"}${nf.format(Math.abs(n))}`;
 
 /** Weapons are for damage, armour for defence, and gloves and jewellery for both. */
-function defaultGoals(s: UpgradeSlot): string[] {
-  if (s.weaponSet && !/Shield|Buckler/.test(s.type)) return ["damage", "ignore"];
-  return [/Gloves|Ring|Amulet|Quiver/.test(s.type) ? "both" : "defence", "keep"];
+function defaultGoals(s: UpgradeSlot, type: string): string[] {
+  if (s.weaponSet && !/Shield|Buckler/.test(type)) return ["damage", "ignore"];
+  return [/Gloves|Ring|Amulet|Quiver/.test(type) ? "both" : "defence", "keep"];
 }
 
 export function initUpgrades(app: () => { settings: Settings; state: AppState }): { refresh(): void } {
@@ -33,6 +33,8 @@ export function initUpgrades(app: () => { settings: Settings; state: AppState })
   let result: UpgradeState = { status: "idle", message: "", sets: [], results: [] };
 
   const slot = $<HTMLSelectElement>("up-slot");
+  const type = $<HTMLSelectElement>("up-type");
+  const base = $<HTMLSelectElement>("up-base");
   const affix = $<HTMLInputElement>("up-affix");
   const suggest = $("up-suggest");
   const price = $<HTMLInputElement>("up-price");
@@ -80,7 +82,7 @@ export function initUpgrades(app: () => { settings: Settings; state: AppState })
 
   // --- form
   const current = () => options?.slots.find((s) => s.slot === slot.value);
-  const affixes = () => options?.affixes[current()?.category ?? ""] ?? [];
+  const affixes = () => options?.affixes[options.types[type.value]?.category ?? ""] ?? [];
 
   async function loadOptions(): Promise<void> {
     const { state } = app();
@@ -93,22 +95,70 @@ export function initUpgrades(app: () => { settings: Settings; state: AppState })
       optionsFor = "";
       return;
     }
-    const before = slot.value;
+    const before = [slot.value, type.value, base.value];
     slot.replaceChildren(...options.slots.map((s) => new Option(`${s.label}: ${s.item}`, s.slot)));
-    if (options.slots.some((s) => s.slot === before)) slot.value = before;
+    if (options.slots.some((s) => s.slot === before[0])) slot.value = before[0];
     onSlot();
+    // Keep the choices after a sync, if they're still possible.
+    if (slot.value !== before[0]) return;
+    if (before[1] !== type.value && current()?.types.includes(before[1])) {
+      type.value = before[1];
+      onType();
+    }
+    if ([...base.options].some((o) => o.value === before[2])) base.value = before[2];
+  }
+
+  function group(label: string, items: HTMLOptionElement[]): HTMLOptGroupElement[] {
+    if (!items.length) return [];
+    const g = el("optgroup");
+    g.label = label;
+    g.append(...items);
+    return [g];
+  }
+
+  /** Option values: "" any, or [base, granted skill] as JSON. */
+  function renderBases(): void {
+    const info = options?.types[type.value];
+    const bases = info?.bases ?? [];
+    const option = (b: UpgradeType["bases"][number]) =>
+      new Option(b.grants ? `${b.name} (${b.grants})` : b.name, JSON.stringify([b.name, b.ambiguous ? b.grants ?? "" : ""]));
+    const groups = [...new Set(bases.map((b) => b.group ?? ""))].sort();
+    base.replaceChildren(
+      new Option("Any base", ""),
+      ...group("By granted skill", (info?.grants ?? []).map((g) => new Option(`Any that grants ${g}`, JSON.stringify(["", g])))),
+      // The same name can turn up twice; the site can't tell those apart unless they grant a skill.
+      ...groups.flatMap((g) => {
+        const seen = new Set<string>();
+        const list = bases.filter((b) => (b.group ?? "") === g).map(option).filter((o) => !seen.has(o.value) && seen.add(o.value));
+        return group(g || "One base", list);
+      }),
+    );
+    // A sceptre's aura or minions are usually why it's worn.
+    const s = current();
+    const same = JSON.stringify(["", s?.grants]);
+    if (s && s.type === "Sceptre" && s.type === type.value && s.grants && info?.grants.includes(s.grants)) base.value = same;
   }
 
   function onSlot(): void {
     const s = current();
-    if (s) [goal.value, resists.value, attributes.value = "need"] = goals[s.type] ?? defaultGoals(s);
+    const types = s ? [s.type, ...s.types.filter((t) => t !== s.type)] : [];
+    type.replaceChildren(...types.map((t, i) => new Option(i ? t : `${t} (as now)`, t)));
+    type.hidden = $("up-type-label").hidden = types.length < 2;
+    onType();
+  }
+  slot.addEventListener("change", onSlot);
+
+  function onType(): void {
+    const s = current();
+    if (s) [goal.value, resists.value, attributes.value = "need"] = goals[type.value] ?? defaultGoals(s, type.value);
+    renderBases();
     renderGoal();
     const ids = new Set(affixes().map((a) => a.id));
     chosen = chosen.filter((c) => ids.has(c.id));
     renderChosen();
     renderButton();
   }
-  slot.addEventListener("change", onSlot);
+  type.addEventListener("change", onType);
 
   function renderGoal(): void {
     for (const id of ["up-skills-label", "up-skills-row"]) $(id).hidden = goal.value === "defence";
@@ -116,7 +166,7 @@ export function initUpgrades(app: () => { settings: Settings; state: AppState })
   for (const input of [goal, resists, attributes]) {
     input.addEventListener("change", () => {
       const s = current();
-      if (s) goals[s.type] = [goal.value, resists.value, attributes.value];
+      if (s) goals[type.value] = [goal.value, resists.value, attributes.value];
       save();
       renderGoal();
     });
@@ -174,8 +224,12 @@ export function initUpgrades(app: () => { settings: Settings; state: AppState })
   go.addEventListener("click", () => {
     if (result.status === "running") return void window.api.stopUpgrades();
     const max = Number(price.value);
+    const [wantBase, wantGrants] = base.value ? (JSON.parse(base.value) as string[]) : [];
     const req: UpgradeRequest = {
       slot: slot.value,
+      itemType: type.value !== current()?.type ? type.value : undefined,
+      base: wantBase || undefined,
+      grants: wantGrants || undefined,
       goal: goal.value as UpgradeRequest["goal"],
       resists: resists.value as UpgradeRequest["resists"],
       attributes: attributes.value as UpgradeRequest["attributes"],
@@ -192,7 +246,7 @@ export function initUpgrades(app: () => { settings: Settings; state: AppState })
 
   // --- results
   // A shortage still gets a warning on the card when attributes are to be ignored.
-  const canEquip = (r: UpgradeResult) => (!r.missing.length || result.attributes === "ignore") && !r.level;
+  const canEquip = (r: UpgradeResult) => r.missing.every((m) => m.attr !== "Spirit" && result.attributes === "ignore") && !r.level;
 
   function renderButton(): void {
     const running = result.status === "running";
@@ -253,13 +307,15 @@ export function initUpgrades(app: () => { settings: Settings; state: AppState })
       const each = elements.map((c) => `${c.label} ${signed(Math.round(c.change))}`).join(", ");
       box.append(el("div", net < 0 ? "warn" : "muted", `Elemental resistance ${net ? signed(net) : "unchanged"} in total (${each})`));
     }
+    if (r.loses.length) box.append(el("div", "warn", `You'd lose ${r.loses.join(", ")}`));
+    if (r.gains.length) box.append(el("div", "muted", `Grants ${r.gains.join(", ")}, which these numbers don't include`));
     if (r.level) box.append(el("div", "warn", `Needs level ${r.level}`));
     if (r.missing.length) box.append(el("div", "warn", `You'd be short of ${r.missing.map((m) => `${m.short} ${m.attr}${m.set ? ` with weapon set ${m.set}` : ""}`).join(", ")}`));
 
     const more = el("details");
     // The list is redrawn as listings come in: keep opened ones open.
+    more.dataset.id = r.id;
     more.open = opened.has(r.id);
-    more.addEventListener("toggle", () => (more.open ? opened.add(r.id) : opened.delete(r.id)));
     more.append(el("summary", "", "Affixes"));
     for (const m of r.implicits) more.append(el("div", "muted", m));
     for (const m of r.mods) more.append(el("div", "", m));
@@ -298,12 +354,15 @@ export function initUpgrades(app: () => { settings: Settings; state: AppState })
     );
 
     const needs = result.needs ?? [];
-    $("up-needs").textContent = needs.length ? `Searching for items with at least ${needs.map((n) => `${n.min} ${n.text}`).join(", ")}, so you don't come up short.` : "";
+    $("up-needs").textContent = [
+      result.wanted ? `Searching for: ${result.wanted}.` : "",
+      needs.length ? `Searching for items with at least ${needs.map((n) => `${n.min} ${n.text}`).join(", ")}, so you don't come up short.` : "",
+    ].filter(Boolean).join(" ");
 
     const { search } = result;
     $("up-found").hidden = !search;
     if (!search) return;
-    $("up-count").textContent = search.total ? `${search.total >= 10000 ? "10,000+" : nf.format(search.total)} for sale, ${search.looked} checked` : "None for sale";
+    $("up-count").textContent = search.total ? `${search.total >= 10000 ? "10,000+" : nf.format(search.total)} for sale, ${search.total > search.looked + search.left ? "cheapest " : ""}${search.looked} checked` : "None for sale";
     more.textContent = `Load the other ${search.left}`;
     const fit = result.results.filter((r) => r.resists.kept && r.attributesKept && (!usable.checked || canEquip(r)) && (!keepDefence.checked || r.defence > 0.9995) && (!keepDamage.checked || r.damage > 0.9995));
     const better = fit.filter((r) => r.score > 1.0005);
@@ -311,11 +370,15 @@ export function initUpgrades(app: () => { settings: Settings; state: AppState })
     $("up-found-title").textContent = better.length
       ? `${better.length} upgrade${better.length === 1 ? "" : "s"} over ${result.current ?? "your item"}`
       : !search.total ? "Nothing for sale matches" : `No upgrades among ${looked} listing${looked === 1 ? "" : "s"}`;
+    for (const d of document.querySelectorAll<HTMLDetailsElement>("#up-results details")) {
+      if (d.open) opened.add(d.dataset.id!);
+      else opened.delete(d.dataset.id!);
+    }
     const cards = better.slice(0, SHOWN).map(card);
-    if (!search.total) cards.push(el("p", "muted", "Try a higher max price, fewer must-have affixes, or another resistance option."));
+    if (!search.total) cards.push(el("p", "muted", "Try a higher max price, fewer must-have affixes, any base, or another resistance option."));
     if (!better.length && looked) {
       const hidden = result.results.filter((r) => r.score > 1.0005).length;
-      cards.push(el("p", "muted", hidden ? `${hidden} would be better but ${hidden === 1 ? "doesn't" : "don't"} keep your resistances and attributes, or pass the filters above.` : "Try a higher max price, or fewer must-have affixes."));
+      cards.push(el("p", "muted", hidden ? `${hidden} would be better but ${hidden === 1 ? "doesn't" : "don't"} keep your resistances and attributes, or pass the filters above.` : "Try a higher max price, fewer must-have affixes, or any base."));
     }
     $("up-results").replaceChildren(...cards);
   }
