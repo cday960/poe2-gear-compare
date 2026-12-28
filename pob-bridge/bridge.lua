@@ -370,8 +370,13 @@ function commands.load(req)
 	end
 
 	newBuild()
-	build.importTab:ImportItemsAndSkills(char)
+	-- Tree first, and a frame to calculate it: PoB only allows a two-hander in the off-hand
+	-- once it knows about Giant's Blood, and leaves the slot empty otherwise.
 	build.importTab:ImportPassiveTreeAndJewels(char)
+	runCallback("OnFrame")
+	build.importTab:ImportItemsAndSkills(char)
+	-- PoB only picks a main skill if there were none before, but the tree may have granted some.
+	build.mainSocketGroup = build.importTab:GuessMainSocketGroup()
 	runCallback("OnFrame")
 	pobPenaltyEstimate = nil
 	applyConfig(req.config)

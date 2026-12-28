@@ -69,6 +69,38 @@ try {
   await swap("staff drops a shield", item("Weapon", "Ashen Staff", "Test Staff", ["+30 to maximum Mana"]), shield, false);
   await swap("bow drops a shield", item("Weapon", "Crude Bow", "Test Bow", ["+30 to maximum Mana"]), shield, false);
 
+  // PoB's own choice is the skill with the most gems, not one granted by the tree.
+  const { skills } = await call("load", { json: imported });
+  const main = skills.find((k) => k.isMain);
+  check("the main skill does damage", main?.dps > 0, main ? `${main.label} ${Math.round(main.dps)}` : "none");
+
+  // --- two two-handers (Giant's Blood)
+  const GIANTS_BLOOD = 32349;
+  const { passives } = JSON.parse(imported).character ?? JSON.parse(imported);
+  if (passives.hashes.includes(GIANTS_BLOOD)) {
+    const big = (id, name, mods) => item(id, "Greatsword", name, mods);
+    const main = big("Weapon", "Old Main", ["+11 to maximum Life"]);
+    const off = big("Offhand", "Old Off", ["+22 to maximum Life"]);
+    const next = ["80% increased Physical Damage", "+40 to maximum Life"];
+    await call("load", { json: character(main, off) });
+    const { slots } = await call("compare", { itemText: text(big("Weapon", "New", next)), weaponSets: "all", autoSkills: true });
+    for (const [slot, old, json] of [
+      ["Weapon 1", /Old Main/, character(big("Weapon", "New", next), off)],
+      ["Weapon 2", /Old Off/, character(main, big("Offhand", "New", next))],
+    ]) {
+      const preview = slots.find((s) => s.slot === slot);
+      check(`${slot} holds its two-hander`, old.test(preview?.replacing?.name), preview?.replacing?.name ?? "empty");
+      await call("load", { json });
+      const real = (await call("compare", { itemText: text(main), weaponSets: "all", autoSkills: true })).slots.find((s) => s.slot === slot);
+      const diff = preview.core.flatMap((c, i) => (Math.abs(c.after - real.core[i].before) > 0.5 ? [`${c.label}: preview ${c.after}, equipped ${real.core[i].before}`] : []));
+      for (const k of preview.skills) {
+        const now = real.skills.find((x) => x.label === k.label)?.before ?? 0;
+        if (Math.abs(now - k.after) > 0.5) diff.push(`${k.label}: preview ${k.after}, equipped ${now}`);
+      }
+      check(`  ${slot} preview matches really equipping it`, diff.length === 0 && preview.skills.length > 0, diff.join("; "));
+    }
+  } else console.log("(this character doesn't have Giant's Blood: skipping two two-handers)");
+
   // --- weapon sets: 1 = sword, 2 = sceptre + shield, 3 = talisman (Master at Arms only)
   const inSet = (i, set) => ({ ...i, id: i.id + set, inventoryId: i.inventoryId + (set > 1 ? set : "") });
   // Runes on the active set's weapon must not end up on an item compared with another set.
