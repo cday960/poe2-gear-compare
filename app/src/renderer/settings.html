@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'">
   <title>PoE2 Gear Compare – Settings</title>
   <link rel="stylesheet" href="settings.css">
 </head>
@@ -15,10 +15,26 @@
   <nav class="tabs">
     <button id="tab-settings" class="on">Settings</button>
     <button id="tab-upgrades">Find upgrades</button>
+    <button id="tab-price">Price check</button>
   </nav>
   <main id="page-upgrades" hidden>
     <section>
-      <h2>What to look for</h2>
+      <div class="up-title">
+        <h2>What to look for</h2>
+        <button id="up-menu-open" class="cog" popovertarget="up-menu" aria-label="Search settings" title="Search settings">&#x2699;&#xFE0E;</button>
+      </div>
+      <!-- How to search. What to search for belongs in the form below. -->
+      <div id="up-menu" class="menu" popover>
+        <h2>Search settings</h2>
+        <div class="up-form">
+          <label for="up-check">Check</label>
+          <select id="up-check">
+            <option value="50">Up to 50 listings (under a minute)</option>
+            <option value="100">Up to 100 (a bit over a minute)</option>
+            <option value="200">Up to 200 (3 to 5 minutes)</option>
+          </select>
+        </div>
+      </div>
       <div class="up-form">
         <label for="up-slot">Replace</label>
         <select id="up-slot"></select>
@@ -81,12 +97,6 @@
           <option value="available">Instant buyout and in person</option>
           <option value="online">In person, seller online</option>
         </select>
-        <label for="up-check">Check</label>
-        <select id="up-check">
-          <option value="50">Up to 50 listings (under a minute)</option>
-          <option value="100">Up to 100 (a bit over a minute)</option>
-          <option value="200">Up to 200 (about 2 minutes)</option>
-        </select>
       </div>
       <div class="row">
         <button id="up-go" class="primary">Find upgrades</button>
@@ -110,6 +120,7 @@
         <button id="up-more" hidden></button>
         <button id="up-open">Open on trade site</button>
       </div>
+      <progress id="up-progress" aria-label="Listings checked" hidden></progress>
       <p id="up-asked" class="muted"></p>
       <div class="row up-tight">
         <label><input type="checkbox" id="up-only-usable" checked> Only what I can equip</label>
@@ -119,6 +130,65 @@
       <div id="up-results"></div>
     </section>
     <p class="muted">Prices and listings come from the Path of Exile trade site. This product isn't affiliated with or endorsed by Grinding Gear Games in any way.</p>
+  </main>
+  <main id="page-price" hidden>
+    <section>
+      <p id="pc-hint" class="muted">Press the price check hotkey over an item in the game, or copy one there with Ctrl+C and check it here.</p>
+      <div class="row up-tight">
+        <button id="pc-go" class="primary">Check the item on my clipboard</button>
+        <select id="pc-listing" aria-label="Listings">
+          <option value="securable">Instant buyout</option>
+          <option value="available">Instant buyout and in person</option>
+          <option value="online">In person, seller online</option>
+        </select>
+      </div>
+      <div id="pc-status" class="muted" role="status"></div>
+    </section>
+    <section id="pc-found" hidden>
+      <div class="pc-top">
+        <div>
+          <h2 id="pc-name"></h2>
+          <div id="pc-chips" class="pc-badges"></div>
+        </div>
+        <div class="pc-worth">
+          <span id="pc-rough" class="pc-tag" hidden>rough</span>
+          <div class="tip-host tip-left" tabindex="0" aria-describedby="pc-why">
+            <div id="pc-price" class="pc-price"></div>
+            <div id="pc-why" class="tip" role="tooltip"></div>
+          </div>
+        </div>
+      </div>
+      <div id="pc-traits"></div>
+      <div class="pc-adding">
+        <button id="pc-add" class="link" aria-expanded="false" aria-controls="pc-picker">+ Add a stat</button>
+        <div id="pc-picker" hidden>
+          <div class="pc-find">
+            <input id="pc-find" type="text" placeholder="Search stats, like life or rarity" aria-label="Search stats" spellcheck="false">
+            <select id="pc-kind" aria-label="Kind of stat"></select>
+          </div>
+          <div id="pc-stats"></div>
+        </div>
+      </div>
+      <div class="pc-actions">
+        <button id="pc-refine">Search</button>
+        <button id="pc-closer" title="Asks for more of the affixes and better rolls">Closer</button>
+        <button id="pc-wider" title="Asks for fewer affixes and lower rolls">Wider</button>
+        <button id="pc-open">Trade site</button>
+      </div>
+    </section>
+    <section id="pc-item" hidden>
+      <div class="pc-summary">
+        <div class="tip-host" id="pc-search" tabindex="0" aria-describedby="pc-asked">
+          <span id="pc-count" class="muted"></span>
+          <div id="pc-asked" class="tip" role="tooltip"></div>
+        </div>
+        <label id="pc-skip-row"><input type="checkbox" id="pc-skip"> <span id="pc-skip-note"></span></label>
+      </div>
+      <div id="pc-heads" class="pc-line pc-heads"><span>Price</span><span>Alike</span><span>Next to yours</span><span>Listed</span></div>
+      <div id="pc-results"></div>
+      <button id="pc-more" hidden></button>
+    </section>
+    <p class="muted">Prices and listings come from the Path of Exile trade site. How rare affixes are is estimated by poe2db.tw. This product isn't affiliated with or endorsed by Grinding Gear Games in any way.</p>
   </main>
   <main id="page-settings">
     <section>
@@ -168,33 +238,8 @@
 
     <section>
       <h2>Hotkeys</h2>
-      <div class="row">
-        <span class="hk-name">Compare item</span>
-        <label><input type="checkbox" id="hk-ctrl"> Ctrl</label>
-        <label><input type="checkbox" id="hk-shift"> Shift</label>
-        <label><input type="checkbox" id="hk-alt"> Alt</label>
-        <span>+</span>
-        <select id="hk-key"></select>
-        <span id="hk-warn" class="warn"></span>
-      </div>
-      <div class="row">
-        <span class="hk-name">Sync character</span>
-        <label><input type="checkbox" id="sk-ctrl"> Ctrl</label>
-        <label><input type="checkbox" id="sk-shift"> Shift</label>
-        <label><input type="checkbox" id="sk-alt"> Alt</label>
-        <span>+</span>
-        <select id="sk-key"></select>
-        <span id="sk-warn" class="warn"></span>
-      </div>
-      <div class="row">
-        <span class="hk-name">Settings overlay</span>
-        <label><input type="checkbox" id="ov-ctrl"> Ctrl</label>
-        <label><input type="checkbox" id="ov-shift"> Shift</label>
-        <label><input type="checkbox" id="ov-alt"> Alt</label>
-        <span>+</span>
-        <select id="ov-key"></select>
-        <span id="ov-warn" class="warn"></span>
-      </div>
+      <p class="muted">Click one, then press the keys you want.</p>
+      <div id="hotkeys"></div>
       <p class="muted">Sync reloads your latest PoB2 import and shows how old it is. Press it twice to bring PoB2 forward and re-import. The settings overlay opens this window on top of the game (works in Windowed / Borderless mode).</p>
     </section>
 
@@ -202,6 +247,14 @@
       <h2>Options</h2>
       <label class="block"><input type="checkbox" id="opt-focus"> Only react while Path of Exile 2 is the active window (the Settings hotkey always does)</label>
       <label class="block"><input type="checkbox" id="opt-restore"> Restore my clipboard after grabbing an item</label>
+      <div class="row">
+        <label for="opt-currency">Currencies in prices</label>
+        <select id="opt-currency">
+          <option value="text">Short names (d, ex, c)</option>
+          <option value="icons">Pictures</option>
+        </select>
+      </div>
+      <p class="muted">Pictures come from poe2db.tw. Each is downloaded once, when a price first needs it.</p>
       <div class="row">
         <span>Popup position: <span id="pos-text"></span></span>
         <button id="pos-reset">Reset to automatic</button>

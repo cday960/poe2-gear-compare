@@ -3,6 +3,7 @@
 //   node tools/upgrade-test/run.mjs [output-dir]             weapon search (app built)
 //   node tools/upgrade-test/run.mjs [output-dir] --defence   belt search; can run at the same time
 //   node tools/upgrade-test/run.mjs [output-dir] --sceptre   item types and bases, with a made-up sceptre
+//   node tools/upgrade-test/run.mjs [output-dir] --price     the price check, with a market that has known prices
 //   node tools/upgrade-test/run.mjs [output-dir] --many      narrowing down and higher prices, with lots for sale
 import { spawn, execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -20,8 +21,9 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const defence = process.argv.includes("--defence");
 const minions = process.argv.includes("--sceptre");
 const many = process.argv.includes("--many");
-const port = defence ? 9344 : minions ? 9345 : many ? 9346 : 9343;
-const out = resolve(process.argv.slice(2).find((a) => !a.startsWith("--")) ?? join(tmpdir(), `poe2-upgrade-test${defence ? "-defence" : minions ? "-sceptre" : many ? "-many" : ""}`));
+const pricing = process.argv.includes("--price");
+const port = defence ? 9344 : minions ? 9345 : many ? 9346 : pricing ? 9347 : 9343;
+const out = resolve(process.argv.slice(2).find((a) => !a.startsWith("--")) ?? join(tmpdir(), `poe2-upgrade-test${defence ? "-defence" : minions ? "-sceptre" : many ? "-many" : pricing ? "-price" : ""}`));
 rmSync(out, { recursive: true, force: true });
 mkdirSync(join(out, "app"), { recursive: true });
 let failed = 0;
@@ -34,6 +36,8 @@ async function until(fn, what, ms = 45_000) {
 
 // --- mock trade site, enforcing its limits
 const RULES = { search: [[5, 10, 60], [15, 60, 300]], fetch: [[12, 4, 10], [16, 12, 60]] };
+/** The exchange rates: how often they were asked for, and for which league there are any. */
+const asked = { rates: 0, league: "", icons: [] };
 const hits = { search: [], fetch: [] };
 const seen = [];
 let over = 0;
@@ -42,21 +46,38 @@ let refuse = false;
 let limitAt = Infinity;
 const belt = (n, i) => ({ ...sword(n, i), item: { ...sword(n, i).item, name: `Mock Belt ${n}-${i}`, typeLine: "Rawhide Belt", baseType: "Rawhide Belt", requirements: [],
   // Every other one has all resistances, the rest only fire, but plenty of it.
-  explicitMods: [`+${400 + i} to maximum Life`, ...(i % 2 ? ["+80% to Fire Resistance"] : ["Fire", "Cold", "Lightning", "Chaos"].map((el) => `+45% to ${el} Resistance`))].map((description) => ({ description })) } });
+  explicitMods: [`+${900 + i} to maximum Life`, "+60 to Strength", "+60 to Dexterity", "+60 to Intelligence", ...(i % 2 ? ["+80% to Fire Resistance"] : ["Fire", "Cold", "Lightning", "Chaos"].map((el) => `+45% to ${el} Resistance`))].map((description) => ({ description })) } });
 const sword = (n, i) => ({ id: `${n}-${i}`, listing: { price: { type: "~price", amount: i + 1, currency: "divine" }, account: { name: `Seller${i}#1`, online: {} }, whisper: i % 2 ? `@Seller${i} Hi, I'd like to buy` : undefined },
   item: { name: `Mock Sword ${n}-${i}`, typeLine: "Lithe Blade", baseType: "Lithe Blade", rarity: "Rare", ilvl: 81, corrupted: i === 3,
     requirements: [{ name: "Level", values: [[i === 4 ? "99" : "72", 0]] }],
-    explicitMods: [`${60 + i}% increased [Physical|Physical] Damage`, `Adds ${10 + i} to ${20 + 2 * i} [Physical|Physical] Damage`, "+3 to Level of all [Melee|Melee] Skills", "+30 to maximum Life"].map((description) => ({ description })) } });
+    // Good enough for any character, and enough attributes to wear it.
+    explicitMods: [`${260 + i}% increased [Physical|Physical] Damage`, `Adds ${70 + i} to ${120 + 2 * i} [Physical|Physical] Damage`, "+60 to Strength", "+60 to Dexterity", "+60 to Intelligence", "+3 to Level of all [Melee|Melee] Skills", "+30 to maximum Life"].map((description) => ({ description })) } });
 let searches = 0;
 let selling = sword;
 /** Everything for sale, cheapest first, when a test needs more than one page. */
 let market;
+/** Answers searches by looking at the affixes asked for: query -> ids, cheapest first. */
+let shop;
 /** A listing that's sold between the search and the request for it. */
 let gone;
 const server = createServer(async (req, res) => {
   let body = "";
   for await (const chunk of req) body += chunk;
   const kind = req.url.startsWith("/api/trade2/search/poe2/") && req.method === "POST" ? "search" : req.url.startsWith("/api/trade2/fetch/") ? "fetch" : null;
+  if (req.url.startsWith("/api/currency-exchange/poe2/")) {
+    asked.rates++;
+    if (!asked.league) return res.writeHead(500).end();
+    const [div, ex, chaos] = ["CurrencyModValues", "CurrencyAddModToRare", "CurrencyRerollRare"].map((x) => `Metadata/Items/Currency/${x}`);
+    const pair = (a, b, x, y) => ({ league: asked.league, market_pair: [a, b], lowest_ratio: { [a]: x, [b]: y }, highest_ratio: { [a]: x, [b]: y }, highest_stock: { [a]: 9, [b]: 9 } });
+    return res.end(JSON.stringify({ markets: [pair(div, ex, 1, 100), pair(chaos, ex, 1, 5), { ...pair(div, ex, 1, 3), league: "Another" }] }));
+  }
+  if (req.url.startsWith("/image/")) {
+    const name = req.url.split("/").at(-1);
+    asked.icons.push(name);
+    // TEST_ICONS: a folder with the real ones, for nicer screenshots.
+    const picture = process.env.TEST_ICONS ? readFileSync(join(process.env.TEST_ICONS, name)) : Buffer.from("UklGRiQAAABXRUJQVlA4IBgAAAAwAQCdASoBAAEAAwA0JaQAA3AA/vuUAAA=", "base64");
+    return res.writeHead(200, { "Content-Type": "image/webp" }).end(picture);
+  }
   seen.push({ at: Date.now(), kind, url: req.url, headers: req.headers, body: body && JSON.parse(body) });
   if (!kind) return res.writeHead(404).end();
   const now = Date.now();
@@ -79,7 +100,11 @@ const server = createServer(async (req, res) => {
     const n = ++searches;
     // As the real site seems to: jewellery has no attribute requirements, and limiting them finds nothing.
     const { type_filters: type, req_filters: req } = seen.at(-1).body.query.filters;
-    if (type.filters.category.option.startsWith("accessory") && ["str", "dex", "int"].some((a) => req.filters[a])) return res.end(JSON.stringify({ id: `q${n}`, total: 0, result: [] }));
+    if (type.filters.category.option.startsWith("accessory") && ["str", "dex", "int"].some((a) => req?.filters[a])) return res.end(JSON.stringify({ id: `q${n}`, total: 0, result: [] }));
+    if (shop) {
+      const ids = shop(seen.at(-1).body.query);
+      return res.end(JSON.stringify({ id: `q${n}`, total: ids.length, result: ids.slice(0, 50) }));
+    }
     if (market) {
       // Sorted by price, names 50, understands prices: enough for going on after the first 50.
       const p = seen.at(-1).body.query.filters.trade_filters?.filters.price ?? {};
@@ -117,7 +142,7 @@ try {
   await until(() => app(`document.querySelector("#up-slot option") && !document.getElementById("up-go").disabled`), "slots");
   await app(`document.getElementById("tab-upgrades").click()`);
   check("the tab opens and Settings hides", await app(`!document.getElementById("page-upgrades").hidden && document.getElementById("page-settings").hidden`));
-  await (defence ? defenceTest() : minions ? sceptreTest() : many ? manyTest() : weaponTest());
+  await (defence ? defenceTest() : minions ? sceptreTest() : many ? manyTest() : pricing ? priceTest() : weaponTest());
 
   async function weaponTest() {
     const slots = await app(`[...document.querySelectorAll("#up-slot option")].map(o => o.value + "=" + o.text)`);
@@ -126,6 +151,23 @@ try {
     await app(`{const s=document.getElementById("up-slot"); s.value=${JSON.stringify(slot)}; s.dispatchEvent(new Event("change"));
       const a=document.getElementById("up-affix"); a.value="melee skill"; a.dispatchEvent(new Event("input"));}`);
     await shot("form.png");
+    const shownCheck = () => app(`document.getElementById("up-check").checkVisibility()`);
+    const middle = await app(`(({x, y, width, height}) => ({x: x + width / 2, y: y + height / 2, width, height}))(document.getElementById("up-menu-open").getBoundingClientRect())`);
+    const click = async (x, y) => { for (const type of ["mousePressed", "mouseReleased"]) await cdp("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 }); await sleep(200); };
+    const shut = !(await shownCheck());
+    await click(middle.x, middle.y);
+    const inside = await app(`(({left, right, top}) => left >= 0 && right <= innerWidth && top > ${middle.y})(document.getElementById("up-menu").getBoundingClientRect())`);
+    check("the square cog opens a menu with how many to check", shut && middle.width === middle.height && (await shownCheck()) && inside);
+    await shot("menu.png");
+    await app(`{const c=document.getElementById("up-check"); c.value="100"; c.dispatchEvent(new Event("change", { bubbles: true }))}`);
+    check("the choice is remembered", (await app(`JSON.parse(localStorage.getItem("upgrades")).check`)) === "100" && (await shownCheck()));
+    await app(`{const c=document.getElementById("up-check"); c.value="50"; c.dispatchEvent(new Event("change"))}`);
+    for (const type of ["rawKeyDown", "keyUp"]) await cdp("Input.dispatchKeyEvent", { type, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+    await sleep(200);
+    const escaped = !(await shownCheck());
+    await click(middle.x, middle.y);
+    await click(5, middle.y + 300);
+    check("Esc or a click elsewhere closes it", escaped && !(await shownCheck()));
     await app(`document.querySelector("#up-suggest button").click()`);
     check("a must-have affix can be picked", /Melee Skills/.test(await app(`document.getElementById("up-chosen").textContent`)));
     await app(`{const i=document.querySelector("#up-chosen input"); i.value=2; i.dispatchEvent(new Event("change")); document.getElementById("up-price").value="5"; document.getElementById("up-go").click()}`);
@@ -155,7 +197,7 @@ try {
     const scores = status.results.map((r) => r.score);
     check("all listings are rated, best first", status.results.length === 50 && scores.every((s, i) => !i || s <= scores[i - 1]), `${status.results.length}`);
     check("one that needs a higher level is marked and hidden", status.results.filter((r) => r.level === 99).length === 1 && !(await app(`document.getElementById("up-results").textContent.includes("Needs level")`)));
-    check("results are shown with prices", /divine/.test(await app(`document.getElementById("up-results").textContent`)));
+    check("results are shown with prices", await app(`[...document.querySelectorAll("#up-results .money")].every((m) => /^\\d+d$/.test(m.textContent) && getComputedStyle(m.querySelector("i")).fontStyle === "italic")`));
     check("keyword markup is cleaned up", status.results.every((r) => r.mods.every((m) => !/[[\]|]/.test(m))), status.results[0].mods[0]);
 
     const before = seen.length;
@@ -170,8 +212,14 @@ try {
     // Another search, stopped after the first 20 and then continued.
     await app(`document.getElementById("up-price").value="6"; document.getElementById("up-go").click()`);
     await until(() => app(`(async()=>(await window.api.upgradeState()).results.length === 20)()`), "first 20");
-    await app(`document.querySelector("#up-results details").open = true; document.getElementById("up-go").click()`);
+    await sleep(200);
+    check("no ranking while listings are still coming in, only progress", await app(`!document.querySelector(".up-card") && !document.getElementById("up-progress").hidden && document.getElementById("up-progress").value === 20 && document.getElementById("up-progress").max === 50`), await app(`document.getElementById("up-found-title").textContent`));
+    await shot("progress.png");
+    await app(`document.getElementById("up-go").click()`);
     await idle();
+    await sleep(200);
+    check("Stop shows the ranking of what's checked", await app(`!!document.querySelector(".up-card") && document.getElementById("up-progress").hidden`));
+    await app(`document.querySelector("#up-results details").open = true`);
     let after = await app("window.api.upgradeState()");
     check("Stop keeps what it has and offers the rest", after.status === "done" && after.results.length === 20 && /other 30/.test(await app(`document.getElementById("up-more").textContent`)) && !(await app(`document.getElementById("up-more").hidden`)));
 
@@ -180,6 +228,7 @@ try {
     limitAt = fetched + 2;
     await app(`document.getElementById("up-more").click()`);
     await sleep(300);
+    check("the last ranking stays up while more are checked", await app(`!!document.querySelector(".up-card") && document.getElementById("up-go").textContent === "Stop"`));
     await idle();
     after = await app("window.api.upgradeState()");
     check("continuing needs no new search", count("search") === searched + 1 && count("fetch") === fetched + 2);
@@ -190,6 +239,241 @@ try {
     await sleep(500);
     await idle();
     check("nothing is sent during the break", seen.length === sent);
+  }
+
+  /** Rings whose price follows from their affixes, so the right answer is known. */
+  async function priceTest() {
+    const LIFE = "explicit.stat_3299347043", LIGHTNING = "explicit.stat_1754445556", INT = "explicit.stat_328541901", RES = "pseudo.pseudo_total_elemental_resistance";
+    // The same ones every time.
+    let seed = 7;
+    const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+    const worth = (r) => 0.05 * 2 ** ((r.life / 119) * 3 + (r.res / 120) * 4 + (r.light / 35) * 2 + (r.int / 33));
+    const rings = Array.from({ length: 1500 }, (_, i) => {
+      const roll = (max, chance) => (random() < chance ? Math.max(5, Math.round(max * random())) : 0);
+      const r = { life: roll(119, 0.8), res: roll(120, 0.8), light: roll(35, 0.5), int: roll(33, 0.5) };
+      return { ...r, id: `1-${i}`, price: worth(r) * (0.8 + 0.5 * random()) };
+    });
+    const mine = { life: 105, res: 95, light: 30, int: 30 };
+    // As good as mine, for next to nothing.
+    rings.push({ ...mine, life: 110, id: "1-1500", price: 0.02, bait: true });
+    rings.sort((a, b) => a.price - b.price);
+    const value = (r, id) => ({ [LIFE]: r.life, "pseudo.pseudo_total_life": r.life, [LIGHTNING]: r.light, [INT]: r.int, [RES]: r.res })[id] ?? 0;
+    const passes = (r, f) => value(r, f.id) >= (f.value?.min ?? 1);
+    shop = (q) => rings.filter((r) => q.stats.every((g) => (g.type === "and" ? g.filters.every((f) => passes(r, f)) : g.filters.filter((f) => passes(r, f)).length >= g.value.min))).map((r) => r.id);
+    selling = (n, i) => {
+      const r = rings.find((x) => x.id === `${n}-${i}`);
+      // 100 exalted to a divine.
+      const price = r.price < 1 ? { amount: Math.max(1, Math.round(r.price * 100)), currency: "exalted" } : { amount: Math.round(r.price * 10) / 10, currency: "divine" };
+      return { id: r.id, listing: { indexed: new Date(Date.now() - 5 * 3600e3).toISOString(), price, account: { name: `Seller${i}#1`, online: {} }, whisper: r.bait ? "@Seller Hi" : undefined },
+        item: { name: `Mock Ring ${i}`, typeLine: "Amethyst Ring", baseType: "Amethyst Ring", rarity: "Rare", ilvl: 81, requirements: [], implicitMods: [{ description: "+12% to [Resistances|Chaos Resistance]" }],
+          explicitMods: [r.life && `+${r.life} to maximum Life`, r.res && `+${Math.ceil(r.res / 2)}% to [Resistances|Fire Resistance]`, r.res && `+${Math.floor(r.res / 2)}% to [Resistances|Cold Resistance]`, r.light && `Adds 1 to ${2 * r.light - 1} [Lightning|Lightning] damage to Attacks`, r.int && `+${r.int} to Intelligence`].filter(Boolean).map((description) => ({ description })) } };
+    };
+    const ring = (m) => ["Item Class: Rings", "Rarity: Rare", "Storm Loop", "Amethyst Ring", "--------", "Item Level: 80", "--------", "+12% to Chaos Resistance (implicit)", "--------", `+${m.life} to maximum Life`, `+${Math.ceil(m.res / 2)}% to Fire Resistance`, `+${Math.floor(m.res / 2)}% to Cold Resistance`, `Adds 1 to ${2 * m.light - 1} Lightning Damage to Attacks`, `+${m.int} to Intelligence`].join("\n");
+    const done = () => until(() => app(`(async()=>{const s=await window.api.priceState(); return s.status!=="running" && s})()`), "price check", 60_000);
+    const text = (id) => app(`document.getElementById("${id}").textContent`);
+    const kinds = (from) => seen.slice(from).map((r) => r.kind[0]).join("");
+
+    await until(() => app("window.api.getState().then(s => !!s.character)"), "character");
+    asked.league = await app("window.api.getState().then(s => s.character.league)");
+    await app(`document.getElementById("tab-price").click()`);
+    check("the tab opens on its own", await app(`!document.getElementById("page-price").hidden && document.getElementById("page-upgrades").hidden && document.getElementById("page-settings").hidden`));
+    const t0 = Date.now();
+    await app(`window.api.startPrice("securable", ${JSON.stringify(ring(mine))})`);
+    const s = await done();
+    await sleep(200);
+    await shot("price.png");
+    console.log(`  ${((Date.now() - t0) / 1000).toFixed(0)} s, requests ${kinds(0)}, totals`, s.search.total, s.search.close ?? "", "step", s.search.step + 1, "of", s.search.steps, "| worth", worth(mine).toFixed(1), "divine, estimate", JSON.stringify(s.estimate), "with bait", JSON.stringify(s.estimateAll));
+    check("finished without an error", s.status === "done" && !s.message, s.message);
+    check("resistances are one total, and the implicit isn't asked for", s.item.traits.some((t) => t.key === "elemental" && t.value === 95) && s.wishes.filter((w) => w.use === "nice").length === 4 && s.wishes.find((w) => w.key === "chaos").use === "off", JSON.stringify(s.wishes));
+    check("at most 3 searches and 2 fetches, never over the limits", (kinds(0).match(/s/g) ?? []).length <= 3 && (kinds(0).match(/f/g) ?? []).length <= 2 && over === 0, kinds(0));
+    const gaps = seen.slice(1).map((r, i) => (r.at - seen[i].at) / 1000);
+    check("requests are at least 2 seconds apart", gaps.every((g) => g >= 1.9), gaps.map((g) => g.toFixed(1)).join(" "));
+    check("enough similar ones, not too many", s.search.total >= 10 && s.search.total <= 50, String(s.search.total));
+    check("the closest matches come first", s.results.length >= Math.min(20, s.search.total) && s.results.every((r, i) => !i || r.similarity <= s.results[i - 1].similarity), `${s.results.length}`);
+    const right = worth(mine);
+    check("the estimate has the right price in it, and isn't vague", s.estimate && s.estimate.low <= right * 1.3 && (s.estimate.high === undefined || s.estimate.high >= right * 0.75) && s.estimate.low >= right / 3 && (s.estimate.high ?? 0) <= right * 2.5, JSON.stringify(s.estimate));
+    const bait = s.results.find((r) => r.id === "1-1500");
+    check("the ring that's far too cheap is marked, and only that one", bait?.cheap && s.results.filter((r) => r.cheap).length === 1 && /could be bait/.test(await text("pc-results")), String(s.results.filter((r) => r.cheap).map((r) => r.id)));
+    const without = await text("pc-price");
+    await app(`document.getElementById("pc-skip").click()`);
+    await sleep(200);
+    check("the toggle counts it after all, without a request", (await text("pc-price")) !== without && !(await app('document.getElementById("pc-skip-row").hidden')) && s.estimateAll.high < 0.1 && seen.length === kinds(0).length, `${without} -> ${await text("pc-price")}`);
+    await app(`document.getElementById("pc-skip").click()`);
+
+    const units = (at) => app(`[...document.querySelectorAll("${at} .money i")].map((i) => i.textContent)`);
+    const [money, listed] = [await units("#pc-price"), await units("#pc-results")];
+    check("prices have short names, and no pictures are asked for", money.length >= 1 && money.every((m) => m === "d") && listed.includes("ex") && listed.every((m) => m === "d" || m === "ex") && !asked.icons.length, `${money} | ${[...new Set(listed)]}`);
+    const rows = await app(`[...document.querySelectorAll(".pc-trait:not(.pc-trait-heads)")].map((r) => ({ text: r.querySelector(".pc-affix").textContent, on: r.querySelector("[data-use=nice]").checked, must: r.querySelector("[data-use=must]").checked, min: r.querySelector(".pc-limits input")?.placeholder, badges: [...r.querySelectorAll(".pc-badge")].map((b) => b.textContent).join() }))`);
+    check("affix rows: ticked if asked for, with the app's own minimum in grey and badges", rows.length === 5 && rows.filter((r) => r.on).length === 4 && !rows.some((r) => r.must) && rows.some((r) => r.on && Number(r.min) > 0) && rows.some((r) => /Tier 2/.test(r.badges)) && rows.some((r) => r.badges === "Pseudo"), JSON.stringify(rows));
+    check("results are one line each, opening to the affixes", await app(`[...document.querySelectorAll(".pc-result")].every((r) => r.offsetHeight < 36) && (document.querySelector(".pc-result").open = true) && document.querySelector(".pc-result .pc-more").offsetHeight > 60`));
+    await shot("opened.png");
+    await app(`document.querySelector(".pc-result").open = false`);
+    // The other way of showing them, chosen in Settings.
+    const style = async (v) => { await app(`{const s=document.getElementById("opt-currency"); s.value="${v}"; s.dispatchEvent(new Event("change"))}`); await sleep(600); };
+    const pictures = (at) => app(`[...document.querySelectorAll("${at} .money .unit")].map((u) => { const i = u.querySelector("img"); return i && i.naturalWidth > 0 && !u.innerText.trim() ? i.alt : "text"; })`);
+    const requests = seen.length;
+    await style("icons");
+    const [worthIcons, listIcons] = [await pictures("#pc-price"), await pictures("#pc-results")];
+    check("Settings can show pictures instead, also in prices already on screen", worthIcons.length >= 1 && worthIcons.every((x) => x === "divine") && listIcons.includes("exalted") && !listIcons.includes("text") && (await app("window.api.getSettings()")).currencyStyle === "icons", [...new Set(listIcons)].join());
+    check("each picture is fetched once, and nothing from the trade site", asked.icons.length === 2 && new Set(asked.icons).size === 2 && seen.length === requests, asked.icons.join());
+    await shot("pictures.png");
+    await app(`document.getElementById("tab-settings").click()`);
+    await app(`document.getElementById("opt-currency").scrollIntoView({ block: "center" })`);
+    await shot("options.png");
+    await app(`document.getElementById("tab-price").click()`);
+    await style("text");
+    check("and back to short names", (await units("#pc-price")).every((m) => m === "d") && !(await app(`!!document.querySelector(".money img")`)));
+    const tip = () => app(`getComputedStyle(document.getElementById("pc-why")).display`);
+    const hidden = await tip();
+    const at = await app(`(({x, y}) => ({x: x + 10, y: y + 10}))(document.getElementById("pc-price").getBoundingClientRect())`);
+    await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", ...at });
+    await sleep(200);
+    check("the explanation only shows when pointing at the price", hidden === "none" && (await tip()) === "block" && /at least as good/.test(await text("pc-why")), await text("pc-why"));
+    check("and all of it is in the window", await app(`(({ left, right }) => left >= 0 && right <= innerWidth)(document.getElementById("pc-why").getBoundingClientRect())`));
+    await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1, y: 1 });
+    // The same by keyboard, which taking the picture doesn't disturb.
+    await app(`document.querySelector(".pc-worth .tip-host").focus({ focusVisible: true })`);
+    await shot("hover.png");
+    await app(`document.activeElement.blur()`);
+
+    // Wider and closer: one search each, and listings that are known aren't loaded again.
+    let from = seen.length;
+    await app(`document.getElementById("pc-wider").click()`);
+    const wide = await done();
+    const loaded = () => seen.filter((r) => r.kind === "fetch").flatMap((r) => r.url.split("/fetch/")[1].split("?")[0].split(","));
+    check("Wider finds more, with one search", wide.search.total >= s.search.total && wide.search.step === s.search.step + 1 && (kinds(from).match(/s/g) ?? []).length <= 1, `${s.search.total} -> ${wide.search.total} ${kinds(from)}`);
+    check("no listing is loaded twice", new Set(loaded()).size === loaded().length);
+    from = seen.length;
+    await app(`document.getElementById("pc-closer").click()`);
+    const back = await done();
+    check("Closer goes back without searching again", back.search.step === s.search.step && !/s/.test(kinds(from)), kinds(from));
+
+    // Only life matters to me.
+    from = seen.length;
+    await app(`{const rows=[...document.querySelectorAll(".pc-trait")]; const click=(re,use)=>[...document.querySelectorAll(".pc-trait")].find(r=>re.test(r.textContent)).querySelector("[data-use="+use+"]").click(); click(/maximum Life/,"must"); click(/Intelligence/,"nice");}`);
+    await app(`{const i=[...document.querySelectorAll(".pc-trait")].find(r=>/maximum Life/.test(r.textContent)).querySelector(".pc-limits input"); i.value=100; i.dispatchEvent(new Event("input")); document.getElementById("pc-refine").click()}`);
+    await sleep(300);
+    const ticks = await app(`[...document.querySelectorAll(".pc-trait:not(.pc-trait-heads)")].filter((r) => /maximum Life|Intelligence/.test(r.textContent)).map((r) => [...r.querySelectorAll("[data-use]")].map((b) => Number(b.checked)).join("")).sort().join()`);
+    check("Must unticks Nice, and neither means ignored", ticks === "00,10", ticks);
+    const picked = await done();
+    await sleep(200);
+    await shot("picked.png");
+    const bodies = seen.slice(from).filter((r) => r.kind === "search").map((r) => r.body.query.stats);
+    check("a must-have is in every search with its own minimum, an ignored affix in none", bodies.length > 0 && bodies.every((g) => g[0].filters.some((f) => f.id === LIFE && f.value.min === 100) && !JSON.stringify(g).includes(INT)), JSON.stringify(bodies[0]));
+    check("the exchange rates make the bait stand out here too", picked.results.filter((r) => r.cheap).map((r) => r.id).join() === "1-1500" && Math.abs(picked.results.find((r) => r.cheap).worth - 0.02) < 1e-6 && asked.rates === 1, `${asked.rates} requests`);
+    check("everything found has it", picked.results.length > 0 && picked.results.every((r) => Number(/\+(\d+) to maximum Life/.exec(r.mods.join("\n"))?.[1]) >= 100), `${picked.results.length} ${picked.message}`);
+
+    // The same again: what's for sale now, not what was saved.
+    from = seen.length;
+    const button = () => app(`(({ disabled, textContent }) => disabled + " " + textContent)(document.getElementById("pc-refine"))`);
+    const idle = await button();
+    const sold = rings.splice(rings.findIndex((r) => r.id === picked.results.at(-1).id), 1)[0];
+    await app(`document.getElementById("pc-refine").click()`);
+    await sleep(300);
+    const again = await done();
+    await sleep(200);
+    check("the same search can be repeated, with one search and fresh listings", idle === "false Refresh" && /^sf+$/.test(kinds(from)) && !again.results.some((r) => r.id === sold.id) && again.results.length === picked.results.length - 1 && again.search.step === picked.search.step, `${idle} ${kinds(from)} ${picked.results.length} -> ${again.results.length}`);
+    await app(`document.querySelector(".pc-limits.own input").value = ""; document.querySelector(".pc-limits.own input").dispatchEvent(new Event("input"))`);
+    const edited = await button();
+    await app(`document.getElementById("pc-refine").click()`);
+    await sleep(300);
+    const other = await done();
+    await sleep(200);
+    check("a changed option can be searched, and then repeated too", edited === "false Search" && other.status === "done" && (await button()) === "false Refresh", `${edited}, ${await button()}`);
+
+    // A total in place of the exact affix.
+    const life = () => app(`[...document.querySelectorAll(".pc-trait")].filter((r) => /maximum Life/.test(r.textContent)).map((r) => ({ text: r.querySelector(".pc-affix").textContent, ticks: [...r.querySelectorAll("[data-use]")].map((b) => Number(b.checked)).join(""), badges: r.querySelector(".pc-badges").textContent }))`);
+    const offered = () => app(`[...document.querySelectorAll(".pc-stat")].map((r) => [...r.children].map((c) => c.textContent).join("|"))`);
+    const look = async (words) => { await app(`{const f=document.getElementById("pc-find"); f.value=${JSON.stringify(words)}; f.dispatchEvent(new Event("input"))}`); return offered(); };
+    from = seen.length;
+    await app(`document.getElementById("pc-add").click()`);
+    await until(async () => (await offered()).length > 0, "stats to pick from");
+    const own = await offered();
+    check("adding a stat: starts with what the item has, totals first", /\|yours \d+\|Pseudo$/.test(own[0]) && own.includes("# total maximum Life|yours 105|Pseudo") && own.includes("# to maximum Life|yours 105|Any source"), own.join("; "));
+    await app(`document.getElementById("pc-find").scrollIntoView({ block: "center" })`);
+    await shot("picker.png");
+    const rare = await look("rarity found");
+    check("any stat of the site can be found", rare.some((r) => /^#% increased Rarity of Items found\|\|Any source$/.test(r)), rare.slice(0, 4).join("; "));
+    await app(`document.querySelector(".pc-stat").click()`);
+    check("one this item doesn't have can be added, and removed", await app(`(() => { const last = [...document.querySelectorAll(".pc-trait")].at(-1); const there = /Rarity/.test(last.textContent) && last.querySelector("[data-use=must]").checked && last.querySelectorAll(".pc-limits input").length === 2; last.querySelector(".link").click(); return there && ![...document.querySelectorAll(".pc-trait")].some((r) => /Rarity/.test(r.textContent)); })()`));
+    await app(`document.getElementById("pc-add").click()`);
+    await look("total maximum life");
+    await app(`document.querySelector(".pc-stat").click()`);
+    const swapped = await life();
+    check("a total takes the place of the affix it has in it", swapped.length === 2 && swapped[0].ticks === "00" && swapped[1].ticks === "10" && /Pseudo/.test(swapped[1].badges) && seen.length === from, JSON.stringify(swapped));
+    await app(`document.getElementById("pc-refine").click()`);
+    await sleep(300);
+    const summed = await done();
+    await sleep(200);
+    await shot("added.png");
+    const asks = seen.slice(from).filter((r) => r.kind === "search").map((r) => JSON.stringify(r.body.query.stats));
+    check("the search asks for the total, not the affix", asks.length > 0 && asks.every((a) => a.includes('"pseudo.pseudo_total_life","value":{"min":94.5}') && !a.includes(LIFE)), asks[0]);
+    check("listings are compared by it, once", summed.results.length > 0 && summed.results.every((r) => r.diffs.filter((d) => /maximum Life/.test(d.text)).length <= 1 && !r.diffs.some((d) => /maximum Life/.test(d.text) && ["missing", "extra"].includes(d.kind))) && (await life())[1].ticks === "10", JSON.stringify(summed.results[0]?.diffs));
+
+    // Hotkeys: click, press, done.
+    const CTRL = 2, SHIFT = 8;
+    const key = (type, name, code, modifiers = 0) => cdp("Input.dispatchKeyEvent", { type, key: name, windowsVirtualKeyCode: code, modifiers });
+    const pick = async (field, ...keys) => {
+      await app(`{const b = document.getElementById("set-${field}"); b.focus(); b.click()}`);
+      for (const k of keys) await key("rawKeyDown", ...k);
+      await sleep(300);
+      return { shown: await text(`set-${field}`), note: await text(`warn-${field}`), saved: (await app("window.api.getSettings()"))[field] };
+    };
+    await app(`document.getElementById("tab-settings").click()`);
+    const before = await app("window.api.getSettings()");
+    const waits = await pick("priceHotkey");
+    const half = await pick("syncHotkey", ["Control", 17, CTRL], ["Shift", 16, CTRL | SHIFT]);
+    await app(`document.getElementById("set-syncHotkey").scrollIntoView({ block: "center" })`);
+    await shot("choosing.png");
+    check("a hotkey row waits for keys and shows what's held", /Press your keys/.test(waits.shown) && half.shown === "CtrlShift…" && JSON.stringify(half.saved) === JSON.stringify(before.syncHotkey), `${waits.shown} ${half.shown}`);
+    await key("rawKeyDown", "Escape", 27);
+    await sleep(200);
+    check("Esc leaves it as it was", JSON.stringify((await app("window.api.getSettings()")).syncHotkey) === JSON.stringify(before.syncHotkey) && (await text("set-syncHotkey")) === "CtrlShiftG", await text("set-syncHotkey"));
+    const x = await pick("priceHotkey", ["Control", 17, CTRL], ["x", 88, CTRL]);
+    check("pressing Ctrl+X sets it", JSON.stringify(x.saved) === JSON.stringify({ key: "X", ctrl: true, shift: false, alt: false }) && x.shown === "CtrlX" && !x.note, JSON.stringify(x));
+    const page = await pick("priceHotkey", ["PageUp", 33, SHIFT]);
+    check("so do keys that weren't in the list before", page.saved.key === "PageUp" && page.saved.shift && page.shown === "ShiftPage Up", JSON.stringify(page));
+    const same = await pick("priceHotkey", ["g", 71, CTRL]), chat = await pick("syncHotkey", ["b", 66]), wrong = await pick("settingsHotkey", ["CapsLock", 20]);
+    check("warns about one that's taken, or that you'd type", same.note === "Same as Compare item" && /chat/.test(chat.note), `${same.note} | ${chat.note}`);
+    check("a key that can't be used says so and changes nothing", /can't be used/.test(wrong.note) && JSON.stringify(wrong.saved) === JSON.stringify(before.settingsHotkey), wrong.note);
+    await key("rawKeyDown", "Escape", 27);
+    await shot("hotkeys.png");
+    await app(`document.getElementById("tab-price").click()`);
+
+    // Better than anything for sale.
+    from = seen.length;
+    await sleep(1500);
+    await app(`window.api.startPrice("securable", ${JSON.stringify(ring({ life: 119, res: 130, light: 35, int: 33 }))})`);
+    const top = await until(() => app(`(async()=>{const s=await window.api.priceState(); return s.status!=="running" && s})()`), "the best ring", 90_000);
+    await sleep(200);
+    await shot("best.png");
+    console.log("  best ring:", kinds(from), JSON.stringify(top.estimate), await text("pc-price"), "| worth", worth({ life: 119, res: 130, light: 35, int: 33 }).toFixed(1));
+    check("better than anything for sale: finds similar ones and says 'or more'", top.status === "done" && top.results.length >= 10 && top.estimate && top.estimate.high === undefined && /\+.*maybe ~/.test(await text("pc-price")), await text("pc-price"));
+    const dream = worth({ life: 119, res: 130, light: 35, int: 33 });
+    check("and guesses the price from how it climbs, within three times", top.estimate?.guess > dream / 3 && top.estimate.guess < dream * 3, `${top.estimate?.guess?.toFixed(1)} for ${dream.toFixed(1)}`);
+
+    // A unique with thousands for sale, where the price is all in the rolls: 1 to 3 chaos, or from 10 with a good one.
+    const RARITY = "stat_3917489142";
+    const copies = Array.from({ length: 5000 }, (_, i) => { const roll = 50 + (i % 21), base = 6 + (i % 10); return { id: `2-${i}`, roll, base, price: roll >= 66 && base >= 12 ? 10 + (Math.floor(i / 210) % 4) : 1 + (i % 3) }; }).sort((a, b) => a.price - b.price);
+    const rolledAs = (c) => ({ [`explicit.${RARITY}`]: c.roll, [`implicit.${RARITY}`]: c.base, "explicit.stat_3261801346": 10, [RES]: -60 });
+    shop = (q) => copies.filter((c) => q.stats.every((g) => { const n = g.filters.filter((f) => (rolledAs(c)[f.id] ?? -999) >= (f.value?.min ?? -999)).length; return g.type === "and" ? n === g.filters.length : n >= g.value.min; })).map((c) => c.id);
+    const lines = (c) => [`${c.roll}% increased Rarity of Items found`, "+10 to Dexterity", "-20% to all Elemental Resistances"];
+    selling = (n, i) => { const c = copies.find((x) => x.id === `${n}-${i}`); return { id: c.id, listing: { indexed: new Date().toISOString(), price: { amount: c.price, currency: "chaos" }, account: { name: `Seller${i}#1`, online: {} } },
+      item: { name: "Andvarius", typeLine: "Gold Ring", baseType: "Gold Ring", rarity: "Unique", ilvl: 81, requirements: [], implicitMods: [{ description: `${c.base}% increased [ItemRarity|Rarity of Items] found` }], explicitMods: lines(c).map((description) => ({ description })) } }; };
+    from = seen.length;
+    await sleep(500);
+    await app(`window.api.startPrice("securable", ${JSON.stringify(["Item Class: Rings", "Rarity: Unique", "Andvarius", "Gold Ring", "--------", "Requirements:", "Level: 40", "--------", "Item Level: 80", "--------", "12% increased Rarity of Items found (implicit)", "--------", ...lines({ roll: 66 }), "--------", "Danger is the price of wealth."].join("\n"))})`);
+    const andvarius = await done();
+    await sleep(200);
+    await shot("unique.png");
+    check("a unique with a good roll is priced against good rolls", andvarius.status === "done" && andvarius.estimate?.high === 10 && andvarius.estimate.low === 10 && andvarius.estimate.currency === "chaos" && andvarius.results.every((r) => r.price.amount >= 10), JSON.stringify(andvarius.estimate) + andvarius.message);
+    check("with one search and two requests for listings", kinds(from) === "sff", kinds(from));
+
+    const sent = seen.length;
+    await app(`window.api.startPrice("securable", "Item Class: Skill Gems\\nRarity: Gem\\nLeap Slam")`);
+    const gem = await done();
+    check("something that can't be priced: says so, sends nothing", gem.status === "error" && seen.length === sent, gem.message);
+    check("never over the limits", over === 0);
   }
 
   /** Far more for sale than the site names in one search. */
@@ -210,7 +494,7 @@ try {
     const paged = seen.slice();
     const pages = paged.filter((r) => r.kind === "search").map((r) => r.body.query.filters.trade_filters.filters.price);
     const ids = paged.filter((r) => r.kind === "fetch").flatMap((r) => r.url.split("/fetch/")[1].split("?")[0].split(","));
-    check("past 50: looks from higher prices on, up to the maximum", far.status === "done" && JSON.stringify(pages.map((p) => p.min ?? 0)) === "[0,33,42,51]" && pages.every((p) => p.max === 60 && p.option === "divine"), JSON.stringify(pages) + far.message);
+    check("past 50: looks from higher prices on, up to the maximum", far.status === "done" && JSON.stringify(pages.slice(0, 4).map((p) => p.min ?? 0)) === "[0,33,42,51]" && pages.every((p) => p.max === 60 && p.option === "divine"), JSON.stringify(pages) + far.message);
     const paid = far.results.map((r) => r.price.amount);
     check("every part of the price range is checked", [[1, 25], [33, 41], [42, 50], [51, 60]].every(([a, b]) => paid.filter((p) => p >= a && p <= b).length >= 10), [...paid].sort((a, b) => a - b).join(" "));
     check("at least 100 checked, none asked for twice, also not one that's gone", ids.length >= 99 && far.results.length >= 98 && new Set(ids).size === ids.length && new Set(far.results.map((r) => r.id)).size === far.results.length, `${far.results.length} rated, ${ids.length} asked for`);
@@ -221,7 +505,27 @@ try {
     const filled = await until(() => app(`(async()=>{const s=await window.api.upgradeState(); return s.status!=="running" && s})()`), "the rest", 100_000);
     await sleep(300);
     check("then fills the gaps, until all 120 are checked", filled.search.looked === 120 && filled.results.length === 119 && await app(`document.getElementById("up-more").hidden`), `${filled.search.looked} ${filled.message}`);
-    market = gone = undefined;
+    gone = undefined;
+
+    // 1,000 for sale at 1 to 100, the best of them at 62 to 74: neither the cheapest nor the dearest.
+    market = Array.from({ length: 1000 }, (_, i) => ({ id: `7-${i}`, price: Math.floor(i / 10) + 1 }));
+    const priceOf = (i) => Math.floor(i / 10) + 1;
+    selling = (n, i) => ({ ...sword(n, i), item: { ...sword(n, i).item, explicitMods: [`${priceOf(i) >= 62 && priceOf(i) <= 74 ? 500 + (i % 10) : 60 + (i % 40)}% increased [Physical|Physical] Damage`, "+60 to Strength", "+60 to Dexterity", "+60 to Intelligence", "+3 to Level of all [Melee|Melee] Skills"].map((description) => ({ description })) } });
+    const start = seen.length;
+    await app(`{document.getElementById("up-price").value="100"; document.getElementById("up-go").click()}`);
+    await sleep(500);
+    const hump = await until(() => app(`(async()=>{const s=await window.api.upgradeState(); return s.status!=="running" && s})()`), "the best part", 200_000);
+    await sleep(300);
+    await shot("best-part.png");
+    const cost = hump.results.map((r) => r.price.amount);
+    const within = (a, b) => cost.filter((p) => p >= a && p <= b).length;
+    const mins = seen.slice(start).filter((r) => r.kind === "search").map((r) => r.body.query.filters.trade_filters.filters.price.min).filter(Boolean);
+    console.log("  searched from", mins.join(", "), "| prices looked at", [...cost].sort((a, b) => a - b).join(" "));
+    check("most of the rest goes to the part with the best listings", hump.status === "done" && within(62, 74) >= 20, `${within(62, 74)} of ${cost.length} at 62 to 74 ${hump.message}`);
+    check("its higher prices get a search of their own", mins.length > 3 && mins.some((m) => m > 53 && m <= 74), mins.join());
+    check("the other parts are still looked at", within(1, 30) >= 20 && within(77, 100) >= 10, `${within(1, 30)} cheap, ${within(77, 100)} dear`);
+    selling = sword;
+    market = undefined;
     await app(`{const c=document.getElementById("up-check"); c.value="50"; c.dispatchEvent(new Event("change"))}`);
 
     // Far too many: asks for more until few enough are left, and starts with the few best.
@@ -432,6 +736,8 @@ try {
     selling = belt;
     await pick("up-slot", slots.find((x) => x.type === "Belt").slot);
     await pick("up-resists", "keep");
+    // With a must-have, so there's always something left when another affix is unticked.
+    await app(`{const a=document.getElementById("up-affix"); a.value="maximum life"; a.dispatchEvent(new Event("input")); [...document.querySelectorAll("#up-suggest button")].find((b) => /^\\+?# to maximum Life/.test(b.textContent)).click()}`);
     totals.push(0, 0);
     await app(`document.getElementById("up-go").click()`);
     await sleep(500);
@@ -443,11 +749,14 @@ try {
     check("nothing found: says what to untick", /Untick/.test(await app(`document.getElementById("up-results").textContent`)), await app(`document.getElementById("up-results").textContent`));
     const refineOff = () => app(`document.getElementById("up-refine").disabled`);
     check("the same search can't be sent again", await refineOff());
-    const off = Math.max(0, s.sets[0].affixes.findIndex((a) => a.special));
+    const special = s.sets[0].affixes.findIndex((a) => a.special && !a.required);
+    const off = special >= 0 ? special : s.sets[0].affixes.findIndex((a) => !a.required);
     const offId = s.sets[0].affixes[off].name;
     const quiet = seen.length;
     await app(`document.querySelectorAll(".up-picks input")[${off}].click()`);
     check("unticking sends nothing yet", seen.length === quiet && !(await refineOff()));
+    // Without this it's the search that just found nothing, which isn't sent twice.
+    await app(`document.getElementById("up-price").value="9"`);
     const first20Refined = async () => {
       await app(`document.getElementById("up-refine").click()`);
       await sleep(300);

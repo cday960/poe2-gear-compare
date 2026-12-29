@@ -57,6 +57,10 @@ export const paths = {
   get tradeLimitsFile() {
     return join(app.getPath("userData"), "trade-limits.json");
   },
+  /** Pictures of the currencies, each fetched once. */
+  get currencyIconsDir() {
+    return join(app.getPath("userData"), "currency-icons");
+  },
   get defaultPobCache() {
     return join(app.getPath("appData"), "Path of Building Community (PoE2)", "poe_api_response.json");
   },

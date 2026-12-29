@@ -93,3 +93,79 @@ button.link { background: none; border: none; padding: 0; color: var(--accent); 
 .up-card summary { color: var(--muted); cursor: pointer; font-size: 12px; }
 .up-card details { margin: 4px 0 6px; }
 .up-form [hidden] { display: none; }
+.pc-price { font-size: 20px; font-weight: 600; color: var(--accent); }
+#up-progress { display: block; width: 100%; height: 8px; margin: 8px 0; accent-color: var(--accent); }
+#up-progress[hidden] { display: none; }
+#pc-more[hidden] { display: none; }
+.pc-price.none { font-size: 15px; color: var(--muted); }
+.pc-worth { display: flex; align-items: center; gap: 10px; }
+.pc-worth .pc-price { font-size: 24px; line-height: 1.3; }
+.pc-worth .pc-price.none { font-size: 16px; }
+.pc-guess { margin-left: 12px; font-size: 16px; font-weight: 400; color: var(--text); }
+.pc-tag { border: 1px solid var(--border); border-radius: 9px; padding: 0 8px; color: var(--muted); font-size: 11px; }
+.pc-tag[hidden], #pc-skip-row[hidden], .tip-host[hidden] { display: none; }
+.money { white-space: nowrap; }
+.unit { margin-left: 0.12em; }
+.unit img { width: 1.5em; height: 1.5em; vertical-align: -0.4em; }
+.up-title { display: flex; justify-content: space-between; align-items: flex-start; }
+.cog { width: 28px; height: 28px; padding: 0; font: 17px/1 "Segoe UI Symbol", sans-serif; }
+.menu { position-area: bottom span-left; inset: auto; margin: 4px 0; width: 340px; max-width: 90vw; padding: 10px 12px 12px; background: var(--panel); color: var(--text); border: 1px solid #6b5326; border-radius: 6px; box-shadow: 0 4px 14px #000a; }
+.menu .up-form { grid-template-columns: auto minmax(0, 1fr); }
+.tip-host { position: relative; width: fit-content; cursor: help; outline: none; }
+.tip-host:focus-visible { outline: 1px solid var(--accent); outline-offset: 3px; }
+.tip { display: none; position: absolute; top: 100%; left: 0; z-index: 4; width: max-content; max-width: min(400px, 80vw); padding: 8px 10px; background: #0f0d0b; border: 1px solid #6b5326; border-radius: 4px; box-shadow: 0 4px 14px #000a; color: var(--text); font-size: 12px; }
+.tip-host:hover > .tip:not(:empty), .tip-host:focus-visible > .tip:not(:empty) { display: block; }
+.tip-row { display: flex; justify-content: space-between; align-items: center; gap: 18px; }
+.hk-set { min-width: 150px; min-height: 30px; text-align: left; }
+.hk-set.on { border-color: var(--accent); color: var(--accent); }
+kbd { display: inline-block; margin-right: 4px; padding: 0 6px; background: #0f0d0b; border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px; color: var(--text); font: inherit; font-size: 12px; }
+.tip-host > :first-child { border-bottom: 1px dotted #6b5326; }
+.pc-price.none { border-bottom: none !important; }
+.tip-left > .tip { left: auto; right: 0; }
+.pc-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 10px; }
+.pc-top h2 { font-size: 15px; }
+.pc-badges { display: flex; flex-wrap: wrap; gap: 4px 6px; }
+.pc-badge { padding: 0 7px; background: #0f0d0b; border: 1px solid var(--border); border-radius: 4px; color: var(--muted); font-size: 11px; line-height: 17px; white-space: nowrap; }
+.pc-badge.top { border-color: var(--accent); color: var(--accent); }
+.pc-badge.bad { border-color: var(--bad); }
+.pc-trait { display: grid; grid-template-columns: 28px 28px minmax(0, 1fr) auto; align-items: center; gap: 0 6px; padding: 7px 0; border-top: 1px solid var(--border); }
+.pc-trait input[type="checkbox"] { width: 15px; height: 15px; margin: 0; justify-self: center; }
+.pc-trait.pc-trait-heads { padding: 0 0 3px; border-top: none; color: var(--muted); font-size: 11px; text-align: center; }
+.pc-affix b { font-size: 14px; }
+.pc-trait.off .pc-affix { color: var(--muted); }
+.pc-trait .pc-badges { margin-top: 2px; }
+.pc-limits { display: flex; }
+.pc-limits input { width: 62px; text-align: center; appearance: textfield; }
+.pc-limits input::-webkit-inner-spin-button { display: none; }
+.pc-limits input:first-child { border-radius: 4px 0 0 4px; }
+.pc-limits input:last-child { border-radius: 0 4px 4px 0; border-left: none; }
+.pc-limits input::placeholder { color: var(--muted); }
+.pc-limits.own input { border-color: var(--accent); }
+.pc-trait.off .pc-limits { opacity: 0.55; }
+.pc-actions { display: flex; gap: 8px; padding-top: 10px; border-top: 1px solid var(--border); }
+#pc-refine { min-width: 100px; }
+#pc-open { margin-left: auto; }
+.pc-summary { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 4px 14px; margin-bottom: 8px; }
+.pc-summary label { font-size: 12px; }
+.pc-line { display: grid; grid-template-columns: 92px 42px minmax(0, 1fr) 46px; gap: 0 10px; align-items: baseline; }
+.pc-heads { padding: 0 6px 4px; color: var(--muted); font-size: 11px; }
+.pc-heads[hidden] { display: none; }
+.pc-line > :last-child { text-align: right; }
+.pc-result { border-top: 1px solid var(--border); }
+.pc-result > summary { padding: 5px 6px; cursor: pointer; list-style: none; }
+.pc-result > summary:hover, .pc-result[open] > summary { background: #2a241d; }
+.pc-result.cheap > summary .money { color: var(--bad); }
+.pc-diffs { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.pc-diffs > span + span { margin-left: 10px; }
+.pc-more { padding: 6px 6px 10px; font-size: 12px; }
+.pc-more .up-changes { margin-bottom: 4px; }
+.pc-more .row { gap: 14px; }
+.pc-adding { padding: 8px 0; border-top: 1px solid var(--border); }
+.pc-find { display: flex; gap: 8px; margin: 8px 0 6px; }
+.pc-find input { flex: 1; min-width: 0; }
+#pc-stats { max-height: 232px; overflow-y: auto; background: #0f0d0b; border: 1px solid var(--border); border-radius: 4px; }
+#pc-stats > p { margin: 0; padding: 7px 9px; }
+.pc-stat { display: grid; grid-template-columns: minmax(0, 1fr) auto 76px; align-items: baseline; gap: 10px; width: 100%; padding: 5px 9px; background: none; border: none; border-radius: 0; text-align: left; font-weight: normal; }
+.pc-stat:hover, .pc-stat:focus-visible { background: #2a241d; }
+.pc-stat > :last-child { text-align: center; }
+.pc-badges .link { font-size: 11px; }

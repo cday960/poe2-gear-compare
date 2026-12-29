@@ -5,6 +5,7 @@ import { clipboard, screen } from "electron";
 import { EventEmitter } from "node:events";
 import { uIOhook, UiohookKey, type UiohookKeyboardEvent } from "uiohook-napi";
 import type { Hotkey } from "../shared/types";
+export { hotkeyLabel } from "../shared/keys";
 import { log } from "./log";
 import { keyUp, Keys, modifiersDown, sendCopy } from "./win32";
 
@@ -12,17 +13,14 @@ const POLL_MS = 48;
 const POLL_LIMIT_MS = 600;
 const ITEM_PREFIX = /^Item Class: /;
 
-export function hotkeyLabel(h: Hotkey): string {
-  return [h.ctrl && "Ctrl", h.shift && "Shift", h.alt && "Alt", h.key.toUpperCase()].filter(Boolean).join("+");
-}
-
 function keycodeFor(key: string): number | undefined {
-  return (UiohookKey as Record<string, number>)[key.toUpperCase()];
+  const keys = UiohookKey as Record<string, number>;
+  return keys[key] ?? keys[key.toUpperCase()];
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-export type HotkeyName = "compare" | "sync" | "settings";
+export type HotkeyName = "compare" | "price" | "sync" | "settings";
 
 /**
  * Emits:
@@ -35,6 +33,8 @@ export class InputHooks extends EventEmitter {
   private hotkeys: Array<{ name: HotkeyName; hotkey: Hotkey; code?: number }> = [];
   private held = new Map<number, NodeJS.Timeout>(); // keycode -> safety timer
   private lastMove = 0;
+  private paused = false;
+  private resuming?: NodeJS.Timeout;
 
   start(hotkeys: Record<HotkeyName, Hotkey>): void {
     this.setHotkeys(hotkeys);
@@ -70,8 +70,24 @@ export class InputHooks extends EventEmitter {
     }));
   }
 
+  /** While the user is choosing a hotkey, pressing one shouldn't set it off. */
+  pause(on: boolean): void {
+    clearTimeout(this.resuming);
+    if (on) this.paused = true;
+    // A moment later, so the keys just chosen are known to be held and don't go off right away.
+    else if (this.paused) this.resuming = setTimeout(() => (this.paused = false), 300);
+  }
+
+  /** Until it's released. If that's ever missed, don't stay locked out: a key that's really held keeps repeating. */
+  private hold(code: number): void {
+    clearTimeout(this.held.get(code));
+    this.held.set(code, setTimeout(() => this.held.delete(code), 1500));
+  }
+
   private onKeyDown(e: UiohookKeyboardEvent): void {
+    if (this.paused) return this.hold(e.keycode);
     if (e.keycode === UiohookKey.Escape) {
+      if (this.held.has(e.keycode)) return this.hold(e.keycode);
       this.emit("escape");
       return;
     }
@@ -84,11 +100,11 @@ export class InputHooks extends EventEmitter {
     );
     if (!hit) return;
     if (this.held.has(e.keycode)) {
+      this.hold(e.keycode);
       log("hotkey: ignored as key repeat");
       return;
     }
-    // Safety net: if the key-up is ever missed, don't stay locked out.
-    this.held.set(e.keycode, setTimeout(() => this.held.delete(e.keycode), 1500));
+    this.hold(e.keycode);
     log(`hotkey: ${hit.name} pressed`);
     this.emit("hotkey", hit.name);
   }

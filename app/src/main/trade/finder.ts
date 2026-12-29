@@ -7,7 +7,7 @@ import { buildSearch, itemSearchId, levels, pricedFrom, type Strictness } from "
 /** Listings asked for right away. */
 const FIRST = 20;
 /** After those, one request per this long. A burst got us locked out by a limit the site doesn't list. */
-const PACE_MS = 5000;
+export const PACE_MS = 5000;
 /** The site names this many at most (seen in real runs). */
 const PAGE = 50;
 /** It names the cheapest first. With more than this for sale, better affixes are asked for. */
@@ -19,6 +19,12 @@ const NARROWING = 4;
 /** With more than this for sale, a step on the way there is skipped. */
 const FAR_TOO_MANY = 5000;
 const CACHE_MS = 10 * 60 * 1000;
+/** A part of the price range is judged by this share of what was looked at: its best ones. */
+const TOP = 0.3;
+/** After this many listings from the best part, its higher prices get a search of their own. */
+const DEEP = 20;
+/** Prices that differ less than this many times aren't worth a search of their own. */
+const WIDE = 1.2;
 
 type Rating = Pick<UpgradeRequest, "slot" | "goal" | "resists" | "attributes" | "defences">;
 type Rated = Pick<UpgradeResult, "score" | "damage" | "defence" | "ehp" | "resists" | "skills" | "core" | "missing" | "attributesKept" | "gains" | "loses" | "level">;
@@ -31,7 +37,7 @@ export interface FinderBridge {
 }
 
 /** Lua can't tell an empty list from an empty object. */
-const list = <T>(x: T[] | undefined): T[] => (Array.isArray(x) ? x : []);
+export const list = <T>(x: T[] | undefined): T[] => (Array.isArray(x) ? x : []);
 
 /** "[ItemStat|Shown text]" is the site's markup for keywords. */
 const plain = (s: unknown) => String(s ?? "").replace(/\[(?:[^\]|]*\|)?([^\]]*)\]/g, "$1");
@@ -56,8 +62,28 @@ function askedFor(body: any, plan: UpgradePlan): UpgradeAsked {
 const grantedSkills = (item: any): string[] =>
   list<any>(item?.grantedSkills).map((g) => plain(g?.values?.[0]?.[0])).filter(Boolean).map((s) => `Grants Skill: ${s}`);
 
+/** What a listing is, apart from how good it is. */
+export function listingInfo(entry: any) {
+  const { item, listing } = entry;
+  const price = listing?.price;
+  return {
+    id: String(entry.id),
+    name: plain(item.name) || plain(item.typeLine),
+    base: plain(item.typeLine || item.baseType),
+    type: plain(item.baseType),
+    rarity: String(item.rarity ?? "Rare"),
+    price: price?.amount ? { amount: Number(price.amount), currency: String(price.currency) } : undefined,
+    seller: String(listing?.account?.name ?? ""),
+    online: !!listing?.account?.online,
+    whisper: typeof listing?.whisper === "string" ? (listing.whisper as string) : undefined,
+    corrupted: !!item.corrupted,
+    implicits: [...grantedSkills(item), ...modLines(item.enchantMods), ...modLines(item.runeMods), ...modLines(item.implicitMods)],
+    mods: ["fracturedMods", "explicitMods", "craftedMods", "desecratedMods"].flatMap((k) => modLines(item[k])),
+  };
+}
+
 /** Evenly spread over the ids. Ends with the last, most expensive one. */
-const spread = (ids: string[], size: number): string[] => {
+export const spread = (ids: string[], size: number): string[] => {
   const count = Math.min(size, ids.length);
   return Array.from({ length: count }, (_, i) => ids[Math.ceil(((i + 1) * ids.length) / count) - 1]);
 };
@@ -68,7 +94,7 @@ function pickListings(ids: string[], size: number): string[] {
 }
 
 /** Waits, or returns early when stopped (the next request then throws). */
-const pause = (ms: number, signal: AbortSignal) =>
+export const pause = (ms: number, signal: AbortSignal) =>
   new Promise<void>((resolve) => {
     if (signal.aborted) return resolve();
     const done = () => { clearTimeout(timer); signal.removeEventListener("abort", done); resolve(); };
@@ -96,6 +122,8 @@ interface Page {
   /** Where the next part starts. */
   to?: number;
   asked: number;
+  /** How good the listings were, 1 being the current item. */
+  scores: number[];
   /** Nothing more to find by searching on from its last price. */
   end: boolean;
 }
@@ -119,6 +147,10 @@ interface Run {
   pages: Page[];
   /** Whether pages has the parts with higher prices yet. */
   spread: boolean;
+  /** Turns taken since every part got its first listings. */
+  turns: number;
+  /** Times a part was split in two. */
+  splits: number;
   /** Ids requested. Some can be gone by then. */
   asked: Set<string>;
   listings: any[];
@@ -127,7 +159,7 @@ interface Run {
 }
 
 type Entries = Map<string, any>;
-const pageOf = (whole: Found, found?: Found): Page => ({ whole, found, asked: 0, end: !!found && found.total <= found.named.length });
+const pageOf = (whole: Found, found?: Found): Page => ({ whole, found, asked: 0, scores: [], end: !!found && found.total <= found.named.length });
 
 /** The highest price among what a search named, in the currency a maximum price is in, if there's one. */
 function lastPrice(found: Found, entries: Entries): Price | undefined {
@@ -165,6 +197,18 @@ export function higherPrices(found: Found, entries: Entries, check: number): Pri
   const prices = Array.from({ length: count }, (_, i) => Math.ceil(max ? last.min + ((max - last.min) * (i + 1)) / (count + 1) : last.min * 3 ** (i + 1)));
   const above = [...new Set(prices)].filter((p) => p > last.min && (!max || p <= max));
   return above.length ? above.map((min) => ({ min, currency: last.currency })) : [next];
+}
+
+/** How good the better listings of a part are. A share of them, or having looked at more would count as better. */
+export function promise(scores: number[]): number {
+  const best = [...scores].sort((a, b) => b - a).slice(0, Math.max(1, Math.round(scores.length * TOP)));
+  return best.length ? best.reduce((sum, s) => sum + s, 0) / best.length : 0;
+}
+
+/** Halfway the prices nothing was named of yet; twice the last price when there's no end to them. */
+export function halfway(last: number, end?: number): number | undefined {
+  const middle = Math.ceil(end ? (last + end) / 2 : last * 2);
+  return middle > last && (!end || middle < end) ? middle : undefined;
 }
 
 /** Emits "change" with every new state. */
@@ -208,6 +252,7 @@ export class UpgradeFinder extends EventEmitter {
         this.set({ skills: plan.skills, current: plan.current, wanted: plan.wanted, unique: plan.unique?.name, goal: req.goal, resists: req.resists, attributes: req.attributes, needs: plan.needs });
         return this.searchFor(plan, req, league, signal);
       }
+      if (!plan.sets.length && /^armour\.(shield|buckler)$/.test(plan.query)) throw new Error("Path of Building has no list of shield affixes, so shields can only be searched as one certain unique.");
       if (!plan.sets.length) throw new Error(`No affix on this item type improves your ${{ damage: "damage", defence: "effective HP", both: "damage or effective HP" }[req.goal]}.`);
       this.set({ skills: plan.skills, current: plan.current, wanted: plan.wanted, goal: req.goal, resists: req.resists, attributes: req.attributes, needs: plan.needs, weights: plan.weights.slice(0, 8).map((w) => ({ text: w.text, gain: w.gain })),
         sets: plan.sets.map((s) => ({ affixes: list(s.affixes), predicted: s.score })), choice: { set: 0, off: [] }, market: { maxPrice: req.maxPrice, currency: req.currency, listing: req.listing, check: req.check } });
@@ -261,7 +306,7 @@ export class UpgradeFinder extends EventEmitter {
     this.last = {
       req: { slot: req.slot, goal: req.goal, resists: req.resists, attributes: req.attributes, defences: plan.defences }, keys: plan.keys, league,
       total: total || main.total, main, best, affixes: askedFor(main.body, plan),
-      pages: [...(best ? [pageOf(best, best)] : []), pageOf(main, main)], spread: false,
+      pages: [...(best ? [pageOf(best, best)] : []), pageOf(main, main)], spread: false, turns: 0, splits: 0,
       asked: new Set(), listings: [], check: Math.max(PAGE, req.check || 0),
     };
     await this.look(signal);
@@ -339,8 +384,11 @@ export class UpgradeFinder extends EventEmitter {
   }
 
   /**
-   * Fetches and rates listings until there are enough: the few best, then 20 of the main search, then in
-   * turn from every part of the price range. Rated after every request, so stopping halfway loses nothing.
+   * Fetches and rates listings until there are enough: the few best, then 20 of the main search, then 10
+   * from every part of the price range. Of what's left, two in three go to the part with the best listings
+   * so far. The third goes where nothing was seen yet: a lucky first ten shouldn't hide what's elsewhere.
+   * As long as nothing beats the current item, all of it does.
+   * Rated after every request, so stopping halfway loses nothing.
    */
   private async look(signal: AbortSignal): Promise<void> {
     const run = this.last!;
@@ -369,18 +417,70 @@ export class UpgradeFinder extends EventEmitter {
         continue;
       }
       const open = run.pages.filter((p) => this.left(p).length).sort((a, b) => a.asked - b.asked)[0];
+      // Parts nothing is known of yet go first.
+      const best = run.pages.filter((p) => this.left(p).length || !p.end).sort((a, b) => promise(b.scores) - promise(a.scores))[0];
+      if (open?.asked && promise(best.scores) > 1 && run.turns % 3 < 2) {
+        if (best.asked >= DEEP && this.split(best)) continue;
+        if (this.left(best).length) {
+          run.turns++;
+          await this.fetch(best, pickListings(this.left(best), FETCH_SIZE), signal);
+          continue;
+        }
+        const from = nextPrice(best.found!, this.known());
+        if (!from || (best.to && from.min >= best.to)) best.end = true;
+        else await this.open(best, from, signal);
+        continue;
+      }
+      if (open?.asked) {
+        const gaps = run.pages.map((p) => ({ p, size: this.unseen(p)?.size ?? 0 })).filter((g) => g.size).sort((a, b) => b.size - a.size);
+        if (gaps.length && this.split(gaps[0].p)) {
+          run.turns++;
+          continue;
+        }
+      }
       if (open) {
+        if (open.asked) run.turns++;
         await this.fetch(open, pickListings(this.left(open), FETCH_SIZE), signal);
         continue;
       }
-      // Everything named is checked: fill the gaps in between.
-      const gap = run.pages.find((p) => !p.end);
+      // Everything named is checked: fill the gaps in between, best part first.
+      const gap = run.pages.filter((p) => !p.end).sort((a, b) => promise(b.scores) - promise(a.scores))[0];
       if (!gap) break;
       const from = nextPrice(gap.found!, this.known());
       if (!from || (gap.to && from.min >= gap.to)) gap.end = true;
       else await this.open(gap, from, signal);
     }
+    this.log("upgrades: looked at", run.pages.map((p) => `${p.asked} from ${p.from ? `${p.from.min} ${p.from.currency}` : p.whole === run.best ? "the best affixes" : "the cheapest"} (${promise(p.scores).toFixed(3)})`).join(", "));
     this.showSearch();
+  }
+
+  /**
+   * The site names the 50 cheapest of a part, which says nothing about the rest of it. This is where to
+   * search for that rest, and how much of it there is: more when the prices below it are promising.
+   */
+  private unseen(page: Page): { min: number; currency: string; size: number } | undefined {
+    const run = this.last!;
+    if (page.end || !page.found) return undefined;
+    const last = lastPrice(page.found, this.known());
+    const unit = run.pages.find((p) => p.from)?.from!.currency;
+    if (!last || (unit && last.currency !== unit)) return undefined;
+    const max = page.whole.body.query.filters.trade_filters?.filters.price?.max as number | undefined;
+    const end = page.to ?? (max && max + 1);
+    const min = halfway(last.min, end);
+    if (!min || (end && end < last.min * WIDE)) return undefined;
+    // Without a maximum the parts grow threefold, so there it's how many times the price that counts.
+    return { min, currency: last.currency, size: (max ? (end ?? last.min) - last.min : end ? Math.log(end / last.min) : 0) * promise(page.scores) };
+  }
+
+  /** Makes the higher prices of a part one of their own. Each costs a search, so only a few times. */
+  private split(page: Page): boolean {
+    const run = this.last!;
+    const rest = run.splits <= run.check / PAGE ? this.unseen(page) : undefined;
+    if (!rest) return false;
+    run.splits++;
+    run.pages.splice(run.pages.indexOf(page) + 1, 0, { ...pageOf(page.whole), from: { min: rest.min, currency: rest.currency }, to: page.to });
+    page.to = rest.min;
+    return true;
   }
 
   private async fetch(page: Page, ids: string[], signal: AbortSignal): Promise<void> {
@@ -397,7 +497,7 @@ export class UpgradeFinder extends EventEmitter {
     page.asked += ids.length;
     const listings = ids.map((id) => this.entries.get(id)?.entry).filter(Boolean);
     run.listings.push(...listings);
-    if (listings.length) await this.rate(listings);
+    if (listings.length) page.scores.push(...(await this.rate(listings)));
     else this.showSearch();
   }
 
@@ -413,7 +513,8 @@ export class UpgradeFinder extends EventEmitter {
   /** One request per PACE_MS after the first listings, whatever kind it is. */
   private async pace(signal: AbortSignal): Promise<void> {
     const { asked, main, check } = this.last!;
-    const next = this.lastFetch + PACE_MS;
+    // A price check may have sent some in between.
+    const next = Math.max(this.lastFetch, this.client.lastSent) + PACE_MS;
     this.set({ message: `${asked.size} of ${Math.min(main.total, check)} listings checked.`, waitUntil: next > Date.now() ? next : undefined });
     await pause(next - Date.now(), signal);
   }
@@ -426,7 +527,8 @@ export class UpgradeFinder extends EventEmitter {
     return asked.size < check ? Math.min(rest, check - asked.size) : Math.min(PAGE, rest);
   }
 
-  private async rate(listings: any[]): Promise<void> {
+  /** Returns how good they are. What can't replace the current item is never better than it. */
+  private async rate(listings: any[]): Promise<number[]> {
     const { req, keys } = this.last!;
     this.set({ message: `Calculating ${listings.length} listings…`, waitUntil: undefined });
     const started = Date.now();
@@ -437,6 +539,7 @@ export class UpgradeFinder extends EventEmitter {
     if (failed.length) this.log("upgrades: unreadable listings", failed.length, failed[0].error);
     this.set({ results: [...this.state.results, ...results].sort((a, b) => b.score - a.score) });
     this.showSearch();
+    return results.map((r) => (r.resists.kept && r.attributesKept && !r.level ? r.score : Math.min(1, r.score)));
   }
 
   private showSearch(): void {
@@ -447,21 +550,8 @@ export class UpgradeFinder extends EventEmitter {
   }
 
   private result(entry: any, rated: Rated): UpgradeResult {
-    const { item, listing } = entry;
-    const price = listing?.price;
     return {
-      id: String(entry.id),
-      name: plain(item.name) || plain(item.typeLine),
-      base: plain(item.typeLine || item.baseType),
-      type: plain(item.baseType),
-      rarity: String(item.rarity ?? "Rare"),
-      price: price?.amount ? { amount: Number(price.amount), currency: String(price.currency) } : undefined,
-      seller: String(listing?.account?.name ?? ""),
-      online: !!listing?.account?.online,
-      whisper: typeof listing?.whisper === "string" ? listing.whisper : undefined,
-      corrupted: !!item.corrupted,
-      implicits: [...grantedSkills(item), ...modLines(item.enchantMods), ...modLines(item.runeMods), ...modLines(item.implicitMods)],
-      mods: ["fracturedMods", "explicitMods", "craftedMods", "desecratedMods"].flatMap((k) => modLines(item[k])),
+      ...listingInfo(entry),
       score: rated.score,
       damage: rated.damage,
       defence: rated.defence,

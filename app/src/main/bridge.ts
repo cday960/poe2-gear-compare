@@ -2,7 +2,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { createInterface } from "node:readline";
-import type { BridgeStatus, CharacterInfo, CompareResult, DefenceInfo, PobConfig, SkillInfo, UpgradeChoice, UpgradeOptions, UpgradePlan, UpgradeRequest, WeaponSetMode } from "../shared/types";
+import type { BridgeStatus, CharacterInfo, CompareResult, DefenceInfo, PobConfig, PriceItem, PricePart, PriceTrait, SkillInfo, UpgradeChoice, UpgradeOptions, UpgradePlan, UpgradeRequest, WeaponSetMode } from "../shared/types";
 import { paths } from "./paths";
 
 interface Pending {
@@ -132,6 +132,21 @@ export class PobBridge extends EventEmitter {
 
   async rateListings(req: Pick<UpgradeRequest, "slot" | "goal" | "resists" | "attributes" | "defences">, skills: string[], listings: unknown[]): Promise<any[]> {
     return (await this.call("rateListings", { slot: req.slot, goal: req.goal, resists: req.resists, attributes: req.attributes, defences: req.defences, skills, listings })).results;
+  }
+
+  // --- price check (pricing.lua)
+  async priceItem(itemText: string): Promise<PriceItem> {
+    await this.whenReady();
+    return this.call("priceItem", { itemText });
+  }
+
+  async priceListings(listings: unknown[]): Promise<Array<{ traits?: PriceTrait[]; parts?: PricePart[]; error?: string }>> {
+    return (await this.call("priceListings", { listings })).results;
+  }
+
+  async priceStats(): Promise<Array<[string, string]>> {
+    await this.whenReady();
+    return (await this.call("priceStats", {})).stats;
   }
 
   private call(cmd: string, args: Record<string, unknown>): Promise<any> {

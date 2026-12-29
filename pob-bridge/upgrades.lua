@@ -35,6 +35,16 @@ return function(commands, ctx)
 	local job -- plan in progress; dropped when the character changes
 	local refine -- works out the search for a choice of affixes from the last finished plan
 
+	-- The site has one category for every shield. PoB sends targes to the focuses, and tower and crest
+	-- shields to categories of their own, where nothing is ever found.
+	local SHIELDS = { Targe = true, ["Tower Shield"] = true, ["Crest Shield"] = true }
+	local function tradeCategory(slotName, item)
+		local query, category = tradeHelpers.getTradeCategory(slotName, item)
+		if query and item and SHIELDS[item.type] then query = "armour.shield" end
+		return query, category
+	end
+	ctx.tradeCategory = tradeCategory
+
 	local function isWeaponSlot(slot)
 		return slot.weaponSet and slot.slotName:match("^Weapon %d") and not slot.slotName:match("Socket")
 	end
@@ -49,7 +59,7 @@ return function(commands, ctx)
 				and not name:match("Charm") and not name:match("Jewel") and not name:match("Socket") then
 				-- PoB names the third set's slots "Weapon 1 Set 3"; its categories only need "Weapon 1".
 				local base = ctx.baseWeaponSlotName(name)
-				local query, category = tradeHelpers.getTradeCategory(base, item)
+				local query, category = tradeCategory(base, item)
 				if category then
 					list[#list + 1] = { slotName = name, base = base, weaponSet = isWeaponSlot(slot) and slot.weaponSet or nil,
 						item = item, query = query, category = category }
@@ -203,7 +213,7 @@ return function(commands, ctx)
 		local list = {}
 		for name, info in pairs(itemTypes()) do
 			local item = { type = name, base = info.sample, rarity = "RARE" }
-			local _, category = tradeHelpers.getTradeCategory(slot.base, item)
+			local _, category = tradeCategory(slot.base, item)
 			local fits = category and itemsTab:IsItemValidForSlot(item, slot.slotName) and (name == "Bow" or not (off and off.type == "Quiver"))
 			if name == slot.item.type or fits and hasAffixes(category) then list[#list + 1] = name end
 		end
@@ -221,7 +231,7 @@ return function(commands, ctx)
 		target.base, target.baseName = target.item.base, target.item.baseName
 		target.sameType = kind == target.item.type
 		if not target.sameType then
-			target.query, target.category = tradeHelpers.getTradeCategory(ctx.baseWeaponSlotName(target.slotName), { type = kind, base = info.sample })
+			target.query, target.category = tradeCategory(ctx.baseWeaponSlotName(target.slotName), { type = kind, base = info.sample })
 		end
 		for _, line in ipairs(target.item.implicitModLines) do
 			target.grantLine = target.grantLine or line.line:match("^Grants Skill: Level %d+ .+$")
@@ -284,7 +294,7 @@ return function(commands, ctx)
 			for _, name in ipairs(offered) do
 				if not types[name] then
 					local info = itemTypes()[name] or { bases = {} }
-					local _, category = tradeHelpers.getTradeCategory(s.base, { type = name, base = info.sample })
+					local _, category = tradeCategory(s.base, { type = name, base = info.sample })
 					local bases, grants, seen, defences = {}, {}, {}, {}
 					for _, entry in ipairs(info.bases) do
 						if entry.level <= (build.characterLevel or 100) then
@@ -999,6 +1009,9 @@ return function(commands, ctx)
 		requests.requestQueue.fetch[1].callback(ctx.json.encode({ result = { entry } }))
 		return requests.text
 	end
+
+	-- For pricing.lua.
+	ctx.listingText, ctx.baseGrants, ctx.grantId = listingText, baseGrants, grantId
 
 	function commands.rateListings(req)
 		ctx.requireLoaded()

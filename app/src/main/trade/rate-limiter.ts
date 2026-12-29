@@ -39,6 +39,11 @@ const MARGIN_MS = 1500;
 /** Never faster than this, whatever the rules say. */
 const MIN_GAP_MS = 2000;
 const DEFAULT_BLOCK_S = 300;
+/**
+ * The site also turns an address away for 10 minutes without naming a limit. Seen after about 36
+ * requests of both kinds in 5 minutes, the browser's included. So: a limit of our own on all together.
+ */
+const OVERALL = { max: 30, period: 300 };
 
 const empty = (): LimiterState => ({ rules: {}, hits: {}, policies: {}, blockedUntil: 0 });
 
@@ -52,10 +57,12 @@ export class RateLimiter {
   private state: LimiterState;
   private now: () => number;
   private save: (s: LimiterState) => void;
+  private overall: { max: number; period: number };
 
-  constructor(opts: { now?: () => number; saved?: unknown; save?: (s: LimiterState) => void } = {}) {
+  constructor(opts: { now?: () => number; saved?: unknown; save?: (s: LimiterState) => void; overall?: { max: number; period: number } } = {}) {
     this.now = opts.now ?? Date.now;
     this.save = opts.save ?? (() => {});
+    this.overall = opts.overall ?? OVERALL;
     this.state = { ...empty(), ...(opts.saved && typeof opts.saved === "object" ? (opts.saved as LimiterState) : {}) };
   }
 
@@ -80,6 +87,9 @@ export class RateLimiter {
       // Wait until enough of them are out of the window for one more to fit.
       if (recent.length >= allowed) until = Math.max(until, recent[recent.length - allowed] + window);
     }
+    const span = this.overall.period * 1000;
+    const all = Object.values(this.state.hits).flat().filter((t) => t > now - span).sort((a, b) => a - b);
+    if (all.length >= this.overall.max) until = Math.max(until, all[all.length - this.overall.max] + span);
     return Math.max(0, until - now);
   }
 

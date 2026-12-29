@@ -34,8 +34,12 @@ export function inWords(ms: number): string {
   return `${Math.ceil(s / 60)} minutes`;
 }
 
+const askedToPause = (ms: number) => `The trade site asked for a break: it told this app to pause. Try again in ${inWords(ms)}. Your browser may still work.`;
+
 export class TradeClient {
   private queue: Promise<unknown> = Promise.resolve();
+  /** When the last request was finished, for anyone. */
+  lastSent = 0;
   private host: string;
   private limiter: RateLimiter;
   private fetch: Fetch;
@@ -73,7 +77,7 @@ export class TradeClient {
     for (;;) {
       if (signal.aborted) throw new TradeError("stopped", "Stopped.");
       const blocked = this.limiter.blockedFor();
-      if (blocked > 0) throw new TradeError("rate-limited", `The trade site asked for a break. Try again in ${inWords(blocked)}.`);
+      if (blocked > 0) throw new TradeError("rate-limited", askedToPause(blocked));
       const wait = this.limiter.waitFor(kind);
       if (wait <= 0) break;
       onWait(wait);
@@ -107,7 +111,8 @@ export class TradeClient {
       throw new TradeError("offline", `Couldn't reach the trade site: ${(err as Error).message}`);
     }
 
-    if (res.status === 429) throw new TradeError("rate-limited", `The trade site asked for a break. Try again in ${inWords(this.limiter.blockedFor())}.`);
+    if (res.status === 429) throw new TradeError("rate-limited", askedToPause(this.limiter.blockedFor()));
+    this.lastSent = Date.now();
     let body: any;
     try {
       body = JSON.parse(text);
@@ -118,6 +123,7 @@ export class TradeClient {
       this.limiter.block(REFUSED_BLOCK_S);
       throw new TradeError("blocked", `The trade site refused the request (${res.status}). This app won't try again for ${inWords(REFUSED_BLOCK_S * 1000)}.`);
     }
+    if (res.status >= 500) throw new TradeError("rejected", `The trade site had a problem of its own (error ${res.status}). Try again in a moment.`);
     if (!res.ok || body?.error) throw new TradeError("rejected", String(body?.error?.message ?? `The trade site answered with an error (${res.status}).`));
     return body;
   }

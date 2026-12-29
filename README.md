@@ -19,6 +19,7 @@ calculation engine, run headless.
 | Hotkey | What it does |
 |---|---|
 | **Ctrl+G** over an item | Compare it with what you have equipped. Press again for PoB's full stat list. Hold Ctrl to drag the popup. |
+| **Ctrl+Shift+D** over an item | Price check it: opens the Price check tab on top of the game and searches for similar items. |
 | **Ctrl+Shift+G** | Sync your character: reloads PoB2's latest import and shows how old it is. If it's more than 10 minutes old, press again to bring PoB2 to the front (or start it), then click **Import** there; the overlay announces the new import when it lands. |
 | **Ctrl+Shift+S** | Show Settings as an overlay on top of the game; Esc, the hotkey again, or clicking the game hands focus back. Needs Windowed or Borderless mode (exclusive fullscreen minimizes when another window takes focus). |
 
@@ -50,8 +51,42 @@ Choose "Exalted Orbs' worth, any currency" to include them all.
 It uses the trade site's own search, without logging in. That isn't an official API and could
 stop working. The site names only the 50 cheapest items per search. So when it finds a lot, the app asks for better
 affixes until a shortlist is left, then checks items across your whole price range (50, 100 or 200 of
-them, ten per request), not just the cheapest. The app stays under the site's rate limits, which is what the waiting is for: PoB needs far
+them, set with the cog button, ten per request), not just the cheapest. The app stays under the site's rate limits, and sends no more than 30 requests in 5 minutes (your browser's count too), which is what the waiting is for: PoB needs far
 less time. It stops when the site asks it to wait.
+
+It looks at every part of your price range first. After that, most checks go to the prices where the best upgrades
+turned up, and the rest to prices nothing was seen of yet. The ranking shows up once everything is checked, or when you
+press **Stop**.
+
+## Price check
+
+Hover an item and press **Ctrl+Shift+D**, or copy it in the game with Ctrl+C and use the button in the
+**Price check** tab. It works for gear and jewels.
+
+A search for all of a good item's affixes finds nothing. So the app searches in steps, from the same item to anything
+like it, and stops where 10 to 50 are for sale. The most unusual affixes are kept the longest. **Closer** and
+**Wider** go a step further. Copies of a unique only differ in their rolls, so it looks for ones that rolled at least as
+well as yours first. Tick **Must** or **Nice** for each affix, or neither to ignore
+it, and type a minimum or maximum if you like. The grey number is what the app asks for by itself.
+**Search** becomes **Refresh** when nothing changed, to see what's for sale now.
+
+**Add a stat** searches for anything else the trade site knows: its pseudo totals, like total maximum Life, or a stat from
+**any source**. A Gold Amulet's rarity from any source, for example, also finds other amulets with rarity as an affix. An added stat
+takes the place of the affix it covers.
+
+The results show how alike each one is and what's different. The price is a range
+(*d* is divine, *ex* exalted, *c* chaos; **Settings > Options** can show pictures instead). Point at it to see where it comes from:
+
+- It goes up to the cheapest one that's at least as good as yours. When there's none, it shows "4+", with a guess
+  from how much the better ones cost.
+- It starts where weaker or different ones usually are.
+
+Listings that cost far less than others that are no better are marked with a red price: bait, a mistake or a bargain. A tick box decides whether they
+count. These are asking prices, not sales, so take the estimate as a starting point.
+
+It shares the trade site search and its limits with Find upgrades. Exchange rates come from the game's hourly
+currency exchange data. Currency pictures, if you turn them on, come from poe2db.tw too (each fetched once, then kept). How rare affixes are is estimated by [poe2db.tw](https://poe2db.tw/us/Modifiers);
+`node tools/affix-weights.mjs` fetches those again after a new league.
 
 ## Trade site addon (Firefox, Chrome)
 
@@ -151,8 +186,10 @@ into `vendor/`. The one thing it downloads is two small headless stubs from PoB'
 | `npm run typecheck` | TypeScript check |
 | `npm run sync-pob` | Sync the PoB2 copy after a PoB update |
 | `node ../tools/addon-test/run.mjs` | Test the addon in a throwaway Firefox (`--chrome`: Chrome) with a mock trade page (build first) |
-| `node ../tools/upgrade-test/run.mjs` | Test Find upgrades against a mock trade site (`--defence`: armour and jewellery, `--sceptre`: item types and bases) |
+| `node ../tools/upgrade-test/run.mjs` | Test Find upgrades against a mock trade site (`--defence`: armour and jewellery, `--sceptre`: item types and bases) or the price check (`--price`) |
+| `node ../pob-bridge/test-pricing.mjs` | Test how the price check reads items |
 | `node ../pob-bridge/test-sceptres.mjs` | Test granted skills and bases against really equipping them |
+| `node ../pob-bridge/test-sceptre-shield.mjs` | Test that previewing gear keeps the shield next to a sceptre. Two checks fail until PoB fixes [issue 3101](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/issues/3101) |
 | `node ../tools/upgrade-test/limits.mjs` | Test the rate limiter |
 | `npm run dist` | Build the exe (folder) into `release/` |
 | `node ../pob-bridge/try.mjs ../pob-bridge/test-items/helmet.txt 5` | Compare an item from the command line |

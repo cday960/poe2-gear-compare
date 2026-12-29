@@ -20,6 +20,7 @@ USING IT
 - The app lives in the system tray (gold diamond, near the clock). Click it for Settings.
 - Ctrl+G over an item: compare it. Press again for Path of Building's full stat list.
 - Hold Ctrl while the popup is open to drag it somewhere else; it remembers the spot.
+- Ctrl+Shift+Dprice check the item under the cursor
 - Ctrl+Shift+G: sync your character. If your PoB2 import is old, press it again to bring
   PoB2 to the front, then click Import there; the overlay updates by itself.
 - Ctrl+Shift+S: open Settings on top of the game. Esc (or the hotkey again, or clicking
@@ -34,7 +35,7 @@ SETTINGS (tray icon -> Settings)
   your talisman set). Choose "All my weapon sets" to always see every set.
 - Resistances: endgame penalty (-60%) is the default. Still in the campaign? Type the fire
   resistance shown in brackets on your character sheet and press Calibrate.
-- Hotkeys can be changed.
+- Hotkeys can be changed: click one, then press the keys you want.
 - When Path of Building 2 updates, Settings shows an "Update to ..." button. Click it so the
   overlay calculates with the same version.
 

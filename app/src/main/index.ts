@@ -3,7 +3,8 @@ import { app, BrowserWindow, clipboard, ipcMain, Menu, nativeImage, screen, shel
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { canRebuild, restartApp } from "./restart";
-import type { AddonCompareResponse, AppState, CompareResult, Settings, SkillInfo, UpgradeChoice, UpgradeMarket, UpgradeRequest } from "../shared/types";
+import type { AddonCompareResponse, AppState, CompareResult, PriceListing, PriceStat, PriceTrait, PriceWish, Settings, SkillInfo, UpgradeChoice, UpgradeMarket, UpgradeRequest } from "../shared/types";
+import { groupStats } from "../shared/price-stats";
 import { AddonError, AddonServer } from "./addon-server";
 import { PobBridge } from "./bridge";
 import { CharacterSource } from "./character";
@@ -12,7 +13,7 @@ import { ago, AWAIT_IMPORT_MS, describe, openPoB2, STALE_MS } from "./pob-sync";
 import { pobUpdating, pobVersions, updatePob } from "./pob-update";
 import { Popup } from "./popup";
 import { settings } from "./settings";
-import { createFinder, tradeSearchUrl } from "./trade";
+import { createTrade, tradeSearchUrl } from "./trade";
 import { log, logPath } from "./log";
 import { focusWindow, foregroundWindow, foregroundWindowTitle, hwndFromHandle, isGameFocused } from "./win32";
 
@@ -26,7 +27,7 @@ const background = !app.isPackaged && process.argv.includes("--background");
 const bridge = new PobBridge();
 const character = new CharacterSource(bridge, () => ({ resistancePenalty: settings.get().resistancePenalty }));
 const hooks = new InputHooks();
-const finder = createFinder(bridge);
+const { finder, pricer, icons } = createTrade(bridge);
 let popup: Popup;
 let tray: Tray;
 let settingsWin: BrowserWindow | undefined;
@@ -118,7 +119,7 @@ async function compareAndShow(itemText: string): Promise<void> {
   }
 }
 
-async function onHotkey(): Promise<void> {
+async function onHotkey(price = false): Promise<void> {
   if (busy) {
     log("hotkey: ignored, previous grab still running");
     return;
@@ -130,9 +131,10 @@ async function onHotkey(): Promise<void> {
   }
   busy = true;
   try {
-    const text = await grabHoveredItem(s.restoreClipboard, s.hotkey);
+    const text = await grabHoveredItem(s.restoreClipboard, price ? s.priceHotkey : s.hotkey);
     log("hotkey: grabbed", text ? `${text.split("\n").slice(2, 4).join(" / ").trim()} (${text.length} chars)` : "nothing (no item under cursor?)");
-    if (text) await compareAndShow(text);
+    if (text && price) showPriceCheck(text);
+    else if (text) await compareAndShow(text);
   } catch (err) {
     log("hotkey: error", (err as Error).stack ?? String(err));
   } finally {
@@ -216,6 +218,7 @@ function onImported(): void {
 
 const hotkeys = () => ({
   compare: settings.get().hotkey,
+  price: settings.get().priceHotkey,
   sync: settings.get().syncHotkey,
   settings: settings.get().settingsHotkey,
 });
@@ -323,11 +326,13 @@ function openSettings(show = true): void {
   });
   settingsWin.loadFile(join(__dirname, "..", "renderer", "settings.html"));
   settingsWin.on("closed", () => {
+    hooks.pause(false);
     settingsWin = undefined;
     settingsOverlay = false;
   });
   // Clicking back into the game puts the overlay away (dropdowns etc. don't count).
   settingsWin.on("blur", () => {
+    hooks.pause(false);
     if (!settingsOverlay) return;
     setTimeout(() => {
       if (settingsOverlay && settingsWin && !settingsWin.isFocused() && isGameFocused()) hideSettingsOverlay(false);
@@ -335,12 +340,35 @@ function openSettings(show = true): void {
   });
 }
 
-function openUpgrades(): void {
-  openSettings();
+function showTab(tab: "upgrades" | "price"): void {
   const page = settingsWin!.webContents;
-  const show = () => page.send("tab", "upgrades");
+  const show = () => page.send("tab", tab);
   if (page.isLoading()) page.once("did-finish-load", show);
   else show();
+}
+function openUpgrades(): void {
+  openSettings();
+  showTab("upgrades");
+}
+
+/** Which listings to look at; the tab has a choice for it, remembered for the hotkey. */
+let priceListing: PriceListing = "securable";
+function startPriceCheck(text: string): void {
+  const cur = character.current;
+  if (cur && !pobUpdating()) void pricer.start(text, priceListing, cur.character.league);
+}
+
+/** The hotkey: the Price check tab above the game, already searching. */
+function showPriceCheck(text: string): void {
+  if (!character.current) {
+    popup.show({ kind: "message", tone: "error", title: "No character loaded", text: "The price check needs to know your league. Import your character in Path of Building 2 first." });
+    return;
+  }
+  popup.hide("price check");
+  if (isGameFocused()) showSettingsOverlay();
+  else openSettings();
+  showTab("price");
+  startPriceCheck(text);
 }
 
 /** A small gold diamond, drawn in code so there is no icon file to ship yet. */
@@ -378,6 +406,7 @@ function updateTray(): void {
     Menu.buildFromTemplate([
       { label: status, enabled: false },
       { label: `Compare: ${hotkeyLabel(s.hotkey)}`, enabled: false },
+      { label: `Price check: ${hotkeyLabel(s.priceHotkey)}`, enabled: false },
       { label: `Sync character: ${hotkeyLabel(s.syncHotkey)}`, enabled: false },
       { label: `Settings overlay: ${hotkeyLabel(s.settingsHotkey)}`, enabled: false },
       { type: "separator" },
@@ -446,7 +475,43 @@ ipcMain.handle("upgrades:whisper", (_e, id: string) => {
   if (whisper) clipboard.writeText(whisper);
   return !!whisper;
 });
+ipcMain.handle("price:state", () => pricer.state);
+ipcMain.handle("currency:icon", (_e, currency: string) => icons.get(String(currency)));
+ipcMain.handle("price:start", async (_e, listing: PriceListing, itemText?: string) => {
+  priceListing = listing;
+  if (!character.current) throw new Error("Import your character in Path of Building 2 first: the price check needs to know your league.");
+  const text = itemText ?? (await clipboard.readText());
+  if (!/^Item Class: /.test(text.trim())) throw new Error("There's no item on the clipboard. Hover one in the game and press Ctrl+C first.");
+  startPriceCheck(text.trim());
+});
+let priceStats: PriceStat[] | undefined;
+ipcMain.handle("price:stats", async () => (priceStats ??= groupStats(await bridge.priceStats())));
+ipcMain.handle("price:refine", (_e, wishes: PriceWish[], added: PriceTrait[], listing: PriceListing) => {
+  priceListing = listing;
+  if (character.current && !pobUpdating()) void pricer.refine(wishes, added, listing, character.current.character.league);
+});
+ipcMain.handle("price:move", (_e, by: 1 | -1) => {
+  if (!pobUpdating()) void pricer.move(by);
+});
+ipcMain.handle("price:more", () => {
+  if (!pobUpdating()) void pricer.more();
+});
+ipcMain.handle("price:stop", () => pricer.stop());
+ipcMain.handle("price:open", async () => {
+  const id = pricer.state.search?.id;
+  if (id && character.current) await openTradeSearch(character.current.character.league, id);
+});
+ipcMain.handle("price:find", async (_e, listing: string) => {
+  const id = pricer.searchIdFor(listing);
+  if (id && character.current) await openTradeSearch(character.current.character.league, id);
+});
+ipcMain.handle("price:whisper", (_e, id: string) => {
+  const whisper = pricer.state.results.find((r) => r.id === id)?.whisper;
+  if (whisper) clipboard.writeText(whisper);
+  return !!whisper;
+});
 ipcMain.on("settings:dismiss", () => hideSettingsOverlay(true));
+ipcMain.on("hotkeys:choosing", (_e, on: boolean) => hooks.pause(!!on));
 
 async function restartFromTray(): Promise<void> {
   const r = await restartApp();
@@ -493,6 +558,7 @@ app.whenReady().then(async () => {
   hooks.on("hotkey", (name: HotkeyName) => {
     if (name === "sync") void onSync();
     else if (name === "settings") void onSettingsHotkey();
+    else if (name === "price") void onHotkey(true);
     else void onHotkey();
   });
   hooks.on("escape", () => popup.hide("escape"));
@@ -501,6 +567,7 @@ app.whenReady().then(async () => {
   hooks.on("mousemove", (p) => popup.onMouseMove(p));
 
   finder.on("change", (s) => settingsWin?.webContents.send("upgrades", s));
+  pricer.on("change", (s) => settingsWin?.webContents.send("price", s));
   addon.on("change", () => settingsWin?.webContents.send("addon", addon.state()));
   addon.load();
   addon.setEnabled(settings.get().addonEnabled);
@@ -543,6 +610,7 @@ app.whenReady().then(async () => {
 
 app.on("will-quit", () => {
   finder.stop();
+  pricer.stop();
   hooks.stop();
   addon.setEnabled(false);
   bridge.stop();

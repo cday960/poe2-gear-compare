@@ -1,5 +1,8 @@
 import type { Api } from "../preload/preload";
 import type { AddonState, AppState, Settings } from "../shared/types";
+import { hotkeyLabel, hotkeyParts, keyFrom, types } from "../shared/keys";
+import { el, showPictures } from "./common";
+import { initPrice } from "./price";
 import { initUpgrades } from "./upgrades";
 
 declare global {
@@ -12,12 +15,6 @@ const nf = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 let settings: Settings;
 let state: AppState;
 
-// Keys we can listen for: letters, digits, F-keys.
-const KEYS = [
-  ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ".split(""),
-  ..."0123456789".split(""),
-  ...Array.from({ length: 12 }, (_, i) => `F${i + 1}`),
-];
 // Combos the game (or Windows) already uses; warn rather than forbid.
 const RESERVED = new Set(["Ctrl+C", "Ctrl+V", "Ctrl+A", "Ctrl+F", "Alt+F4", "Ctrl+Alt+C"]);
 
@@ -201,54 +198,90 @@ function renderPosition(): void {
   $<HTMLButtonElement>("pos-reset").disabled = !p;
 }
 
-type HotkeyField = "hotkey" | "syncHotkey" | "settingsHotkey";
+type HotkeyField = "hotkey" | "priceHotkey" | "syncHotkey" | "settingsHotkey";
 const HOTKEY_ROWS: Array<[HotkeyField, string]> = [
-  ["hotkey", "hk"],
-  ["syncHotkey", "sk"],
-  ["settingsHotkey", "ov"],
+  ["hotkey", "Compare item"],
+  ["priceHotkey", "Price check"],
+  ["syncHotkey", "Sync character"],
+  ["settingsHotkey", "Settings overlay"],
 ];
-const labelOf = (h: Settings["hotkey"]) =>
-  [h.ctrl && "Ctrl", h.shift && "Shift", h.alt && "Alt", h.key.toUpperCase()].filter(Boolean).join("+");
+/** The row that's waiting for keys, with what's held so far. */
+let choosing: { field: HotkeyField; held: string[]; problem?: string } | undefined;
+
+function warning(field: HotkeyField): string {
+  const h = settings[field];
+  const label = hotkeyLabel(h);
+  const other = HOTKEY_ROWS.find(([f]) => f !== field && hotkeyLabel(settings[f]) === label);
+  return RESERVED.has(label) ? `${label} is already used by the game`
+    : other ? `Same as ${other[1]}`
+    : types(h) ? "Also goes off when you type it in chat" : "";
+}
 
 function renderHotkey(): void {
-  for (const [field, p] of HOTKEY_ROWS) {
-    const h = settings[field];
-    $<HTMLInputElement>(`${p}-ctrl`).checked = h.ctrl;
-    $<HTMLInputElement>(`${p}-shift`).checked = h.shift;
-    $<HTMLInputElement>(`${p}-alt`).checked = h.alt;
-    $<HTMLSelectElement>(`${p}-key`).value = h.key.toUpperCase();
-    const label = labelOf(h);
-    const clash = HOTKEY_ROWS.some(([f]) => f !== field && labelOf(settings[f]) === label);
-    $(`${p}-warn`).textContent = RESERVED.has(label)
-      ? `${label} is already used by the game`
-      : clash
-        ? "same as another hotkey"
-        : "";
+  for (const [field] of HOTKEY_ROWS) {
+    const button = $(`set-${field}`);
+    const on = choosing?.field === field;
+    const keys = on ? choosing!.held : hotkeyParts(settings[field]);
+    button.classList.toggle("on", on);
+    button.replaceChildren(...(on && !keys.length ? ["Press your keys…"] : [...keys.map((k) => el("kbd", "", k)), ...(on ? ["…"] : [])]));
+    const note = $(`warn-${field}`);
+    note.textContent = on ? (choosing!.problem ?? "Esc to cancel") : warning(field);
+    note.className = on && !choosing!.problem ? "muted" : "warn";
   }
 }
 
-async function saveHotkey(field: HotkeyField, p: string): Promise<void> {
-  settings = await window.api.updateSettings({
-    [field]: {
-      key: $<HTMLSelectElement>(`${p}-key`).value,
-      ctrl: $<HTMLInputElement>(`${p}-ctrl`).checked,
-      shift: $<HTMLInputElement>(`${p}-shift`).checked,
-      alt: $<HTMLInputElement>(`${p}-alt`).checked,
-    },
-  });
+function choose(field?: HotkeyField): void {
+  if (choosing?.field === field) return;
+  choosing = field && { field, held: [] };
+  window.api.choosingHotkey(!!field);
   renderHotkey();
+}
+
+function initHotkeys(): void {
+  for (const [field, name] of HOTKEY_ROWS) {
+    const row = el("div", "row");
+    const button = el("button", "hk-set");
+    button.id = `set-${field}`;
+    button.setAttribute("aria-label", `${name} hotkey`);
+    button.addEventListener("click", () => choose(choosing?.field === field ? undefined : field));
+    button.addEventListener("blur", () => { if (choosing?.field === field) choose(); });
+    const note = el("span", "warn");
+    note.id = `warn-${field}`;
+    note.setAttribute("role", "status");
+    row.append(el("span", "hk-name", name), button, note);
+    $("hotkeys").append(row);
+  }
+  const mods = (e: KeyboardEvent) => ({ ctrl: e.ctrlKey, shift: e.shiftKey, alt: e.altKey });
+  // Before anything else on the page sees the keys: Esc would close the overlay, Ctrl+R reload.
+  window.addEventListener("keydown", (e) => {
+    if (!choosing) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (e.repeat) return;
+    if (e.key === "Escape") return choose();
+    const key = keyFrom(e.keyCode);
+    choosing.held = hotkeyParts(mods(e));
+    choosing.problem = key || ["Control", "Shift", "Alt"].includes(e.key) ? undefined : "That key can't be used, try another";
+    if (!key) return renderHotkey();
+    const { field } = choosing;
+    void window.api.updateSettings({ [field]: { key, ...mods(e) } }).then((s) => {
+      settings = s;
+      choose();
+    });
+  }, true);
+  window.addEventListener("keyup", (e) => {
+    if (!choosing) return;
+    e.preventDefault();
+    choosing.held = hotkeyParts(mods(e));
+    renderHotkey();
+  }, true);
+  window.addEventListener("blur", () => choose());
 }
 
 async function init(): Promise<void> {
   [settings, state] = await Promise.all([window.api.getSettings(), window.api.getState()]);
 
-  for (const [field, p] of HOTKEY_ROWS) {
-    const sel = $<HTMLSelectElement>(`${p}-key`);
-    for (const k of KEYS) sel.append(new Option(k, k));
-    for (const part of ["ctrl", "shift", "alt", "key"]) {
-      $(`${p}-${part}`).addEventListener("change", () => void saveHotkey(field, p));
-    }
-  }
+  initHotkeys();
 
   const focus = $<HTMLInputElement>("opt-focus");
   const restore = $<HTMLInputElement>("opt-restore");
@@ -261,6 +294,13 @@ async function init(): Promise<void> {
   cache.value = settings.pobCachePath;
   focus.addEventListener("change", async () => (settings = await window.api.updateSettings({ requireGameFocus: focus.checked })));
   restore.addEventListener("change", async () => (settings = await window.api.updateSettings({ restoreClipboard: restore.checked })));
+  const currencies = $<HTMLSelectElement>("opt-currency");
+  currencies.value = settings.currencyStyle;
+  showPictures(settings.currencyStyle === "icons");
+  currencies.addEventListener("change", async () => {
+    settings = await window.api.updateSettings({ currencyStyle: currencies.value as Settings["currencyStyle"] });
+    showPictures(settings.currencyStyle === "icons");
+  });
   cache.addEventListener("change", async () => (settings = await window.api.updateSettings({ pobCachePath: cache.value.trim() })));
 
   $("reload").addEventListener("click", () => window.api.reloadCharacter());
@@ -268,6 +308,7 @@ async function init(): Promise<void> {
   void initAddon();
   initOverlay();
   const upgrades = initUpgrades(() => ({ settings, state }));
+  const price = initPrice(() => settings, async (patch) => { settings = await window.api.updateSettings(patch); });
 
   const penSel = $<HTMLSelectElement>("pen-select");
   for (const [v, label] of PENALTIES) penSel.append(new Option(label, String(v)));
@@ -312,6 +353,7 @@ async function init(): Promise<void> {
     renderPosition();
     renderPenalty();
     upgrades.refresh();
+    price.refresh();
   });
 
   window.api.onState((s) => {
@@ -359,13 +401,13 @@ function initOverlay(): void {
   const bar = $("overlay-bar");
   window.api.onOverlay((on) => {
     bar.hidden = !on;
-    $("overlay-key").textContent = `Esc / ${labelOf(settings.settingsHotkey)}`;
+    $("overlay-key").textContent = `Esc / ${hotkeyLabel(settings.settingsHotkey)}`;
     if (on) window.scrollTo(0, 0);
   });
   $("overlay-close").addEventListener("click", () => window.api.dismissOverlay());
   document.addEventListener("keydown", (e) => {
-    // Esc in a text field or open dropdown belongs to that control first.
-    if (e.key === "Escape" && !bar.hidden && !(e.target instanceof HTMLInputElement && e.target.type !== "checkbox")) {
+    // Esc in a text field, open dropdown or menu belongs to that first.
+    if (e.key === "Escape" && !bar.hidden && !document.querySelector(":popover-open") && !(e.target instanceof HTMLInputElement && e.target.type !== "checkbox")) {
       window.api.dismissOverlay();
     }
   });

@@ -1,21 +1,14 @@
 // "Find upgrades" tab: pick a slot and must-have affixes, then see real listings ranked by DPS.
 import type { AppState, Settings, UpgradeAffix, UpgradeChoice, UpgradeMarket, UpgradeOptions, UpgradeRequest, UpgradeResult, UpgradeSlot, UpgradeState, UpgradeType } from "../shared/types";
 
-const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+import { $, el, money, priceFormat } from "./common";
+
 const nf = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
-const priceFormat = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
-const CURRENCY: Record<string, string> = { divine: "divine", exalted: "exalted", chaos: "chaos", annul: "annulment", regal: "regal", mirror: "mirror", alch: "alchemy", vaal: "vaal", aug: "augmentation", transmute: "transmutation" };
 const SAVED = "upgrades";
 const SHOWN = 30;
 
 type Chosen = UpgradeAffix & { want: number };
 
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", text = ""): HTMLElementTagNameMap[K] {
-  const e = document.createElement(tag);
-  if (cls) e.className = cls;
-  if (text) e.textContent = text;
-  return e;
-}
 const percent = (ratio: number) => `${ratio >= 1 ? "+" : "−"}${Math.abs((ratio - 1) * 100).toFixed(1)}%`;
 const signed = (n: number) => `${n > 0 ? "+" : "−"}${nf.format(Math.abs(n))}`;
 
@@ -31,6 +24,8 @@ export function initUpgrades(app: () => { settings: Settings; state: AppState })
   let chosen: Chosen[] = [];
   const opened = new Set<string>();
   let result: UpgradeState = { status: "idle", message: "", sets: [], results: [] };
+  /** The ranking on screen. It waits until everything is checked, or the user presses Stop. */
+  let ranked: UpgradeResult[] = [];
   /** What's picked under "Affixes that help most". Unticked affixes stay so in the other sets. */
   let picked = 0;
   let unticked = new Set<string>();
@@ -74,7 +69,7 @@ export function initUpgrades(app: () => { settings: Settings; state: AppState })
 
   // --- tabs
   const show = (tab: string) => {
-    for (const name of ["settings", "upgrades"]) {
+    for (const name of ["settings", "upgrades", "price"]) {
       $(`page-${name}`).hidden = name !== tab;
       $(`tab-${name}`).classList.toggle("on", name === tab);
     }
@@ -83,6 +78,7 @@ export function initUpgrades(app: () => { settings: Settings; state: AppState })
   };
   $("tab-settings").addEventListener("click", () => show("settings"));
   $("tab-upgrades").addEventListener("click", () => show("upgrades"));
+  $("tab-price").addEventListener("click", () => show("price"));
   $("up-skills-edit").addEventListener("click", () => {
     show("settings");
     $("skills").scrollIntoView({ block: "center" });
@@ -432,7 +428,9 @@ export function initUpgrades(app: () => { settings: Settings; state: AppState })
     box.append(more);
 
     const foot = el("div", "row up-tight");
-    foot.append(el("b", "", r.price ? `${priceFormat.format(r.price.amount)} ${CURRENCY[r.price.currency] ?? r.price.currency}` : "No price"), el("span", "muted", r.seller));
+    const price = el("b", "", r.price ? "" : "No price");
+    if (r.price) price.append(money(priceFormat.format(r.price.amount), r.price.currency));
+    foot.append(price, el("span", "muted", r.seller));
     if (r.seller) {
       const find = el("button", "", "Find this item");
       find.title = "Opens a trade site search for this seller's item";
@@ -478,12 +476,18 @@ export function initUpgrades(app: () => { settings: Settings; state: AppState })
       any.length ? `${all.length ? "and at" : "At"} least ${["", "one", "two", "three"][search.asked.least] ?? search.asked.least} of: ${asks(any)}` : "",
       search.asked.more.length ? `plus at least ${["", "one", "two"][search.asked.moreLeast] ?? search.asked.moreLeast} of: ${asks(search.asked.more)}` : "",
     ].filter(Boolean).join(", ");
+    const running = result.status === "running";
+    const bar = $<HTMLProgressElement>("up-progress");
+    bar.hidden = !running;
+    bar.max = search.looked + search.left || 1;
+    bar.value = search.looked;
     more.textContent = search.left ? `Load the other ${search.left}` : `Check ${search.more} more`;
-    const fit = result.results.filter((r) => (result.unique || (r.resists.kept && r.attributesKept)) && (!usable.checked || canEquip(r)) && (!keepDefence.checked || r.defence > 0.9995) && (!keepDamage.checked || r.damage > 0.9995));
+    const waiting = running && !ranked.length;
+    const fit = ranked.filter((r) => (result.unique || (r.resists.kept && r.attributesKept)) && (!usable.checked || canEquip(r)) && (!keepDefence.checked || r.defence > 0.9995) && (!keepDamage.checked || r.damage > 0.9995));
     // Of one unique, every copy: the best one can still be what's wanted when it isn't an upgrade.
     const better = result.unique ? fit : fit.filter((r) => r.score > 1.0005);
-    const looked = result.results.length;
-    $("up-found-title").textContent = result.unique && search.total
+    const looked = ranked.length;
+    $("up-found-title").textContent = waiting ? "Checking listings…" : result.unique && search.total
       ? `${better.length} cop${better.length === 1 ? "y" : "ies"} of ${result.unique}, best first`
       : better.length ? `${better.length} upgrade${better.length === 1 ? "" : "s"} over ${result.current ?? "your item"}`
       : !search.total ? "Nothing for sale matches" : `No upgrades among ${looked} listing${looked === 1 ? "" : "s"}`;
@@ -492,7 +496,8 @@ export function initUpgrades(app: () => { settings: Settings; state: AppState })
       else opened.delete(d.dataset.id!);
     }
     const cards = better.slice(0, SHOWN).map(card);
-    if (!search.total && result.unique) cards.push(el("p", "muted", "Try a higher max price, no must-have affixes, or other listings than instant buyout."));
+    if (waiting) cards.push(el("p", "muted", "The ranking shows up when they're all checked. Stop shows what there is so far."));
+    else if (!search.total && result.unique) cards.push(el("p", "muted", "Try a higher max price, no must-have affixes, or other listings than instant buyout."));
     else if (!search.total) {
       const searched = result.sets[result.choice?.set ?? 0]?.affixes.filter((a, i) => !a.required && !result.choice?.off.includes(i)) ?? [];
       const rare = searched.find((a) => a.special);
@@ -500,7 +505,7 @@ export function initUpgrades(app: () => { settings: Settings; state: AppState })
       cards.push(el("p", "muted", `${untick} a higher max price, fewer must-have affixes, any ${defences.value ? "armour type" : "base"}, or another resistance option.`));
     }
     if (!better.length && looked) {
-      const hidden = result.results.filter((r) => r.score > 1.0005).length;
+      const hidden = ranked.filter((r) => r.score > 1.0005).length;
       if (result.unique) cards.push(el("p", "muted", `${looked} hidden by the filters above.`));
       else cards.push(el("p", "muted", hidden ? `${hidden} would be better but ${hidden === 1 ? "doesn't" : "don't"} keep your resistances and attributes, or pass the filters above.` : "Try another set of affixes above, a higher max price, fewer must-have affixes, or any base."));
     }
@@ -518,12 +523,14 @@ export function initUpgrades(app: () => { settings: Settings; state: AppState })
 
   function update(s: UpgradeState): void {
     // Progress messages come often; redrawing for them would close opened affix lists.
-    const drawn = (x: UpgradeState) => JSON.stringify([x.sets, x.choice, x.search, x.results.map((r) => r.id)]);
+    const drawn = (x: UpgradeState) => JSON.stringify([x.sets, x.choice, x.search, x.status === "running", x.status === "running" ? 0 : x.results.map((r) => r.id)]);
     const redraw = drawn(s) !== drawn(result);
     const sets = (x: UpgradeState) => JSON.stringify([x.sets, x.choice]);
     const reset = sets(s) !== sets(result);
     const resets = reset || (s.status === "running") !== (result.status === "running");
     result = s;
+    // Checking more keeps the last ranking up meanwhile.
+    if (s.status !== "running" || !s.results.length) ranked = s.results;
     if (reset) {
       picked = s.choice?.set ?? 0;
       unticked = new Set((s.choice?.off ?? []).flatMap((i) => s.sets[picked]?.affixes[i]?.name ?? []));

@@ -44,7 +44,7 @@ try {
   const { skills } = await call("load", { path: character });
   const { slots, affixes, types } = await call("upgradeSlots");
   console.log("  slots:", slots.map((s) => `${s.label} = ${s.type}`).join(", "));
-  check("weapons and armour are offered", slots.length > 3 && slots.every((s) => affixes[types[s.type].category]?.length > 5));
+  check("weapons and armour are offered", slots.length > 3 && slots.every((s) => /Shield|Targe|Buckler/.test(s.type) || affixes[types[s.type].category]?.length > 5));
   const main = skills.find((k) => k.isMain);
   const target = slots.find((s) => s.slot === process.argv[2]) ?? slots.find((s) => s.weaponSet === 1) ?? slots[0];
   const args = { slot: target.slot, skills: [main.key] };

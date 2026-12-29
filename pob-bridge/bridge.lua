@@ -547,7 +547,9 @@ local upgradeContext = {
 	calc = function(override) return calcFunc(override) end,
 	requireLoaded = function() if not loaded then error("no character loaded", 0) end end,
 }
-dofile((arg[0]:match("^(.*[/\\])") or "") .. "upgrades.lua")(commands, upgradeContext)
+upgradeContext.dir = arg[0]:match("^(.*[/\\])") or ""
+dofile(upgradeContext.dir .. "upgrades.lua")(commands, upgradeContext)
+dofile(upgradeContext.dir .. "pricing.lua")(commands, upgradeContext)
 do
 	-- A plan in progress is about the old character.
 	for _, name in ipairs({ "load", "config" }) do

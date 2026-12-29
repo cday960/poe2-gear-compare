@@ -7,6 +7,7 @@ import { paths } from "./paths";
 function defaults(): Settings {
   return {
     hotkey: { key: "G", ctrl: true, shift: false, alt: false },
+    priceHotkey: { key: "D", ctrl: true, shift: true, alt: false },
     syncHotkey: { key: "G", ctrl: true, shift: true, alt: false },
     settingsHotkey: { key: "S", ctrl: true, shift: true, alt: false },
     selectedSkills: [],
@@ -17,6 +18,8 @@ function defaults(): Settings {
     popupPosition: null,
     resistancePenalty: -60,
     addonEnabled: false,
+    skipCheap: true,
+    currencyStyle: "text",
   };
 }
 
@@ -28,6 +31,7 @@ class SettingsStore extends EventEmitter {
       const saved = JSON.parse(readFileSync(paths.settingsFile, "utf8"));
       const d = defaults();
       this.value = { ...d, ...saved, hotkey: { ...d.hotkey, ...saved.hotkey }, syncHotkey: { ...d.syncHotkey, ...saved.syncHotkey },
+        priceHotkey: { ...d.priceHotkey, ...saved.priceHotkey },
         settingsHotkey: { ...d.settingsHotkey, ...saved.settingsHotkey } };
     } catch {
       this.value = defaults();

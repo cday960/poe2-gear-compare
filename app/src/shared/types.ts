@@ -82,6 +82,7 @@ export interface CompareResult {
 }
 
 export interface Hotkey {
+  /** As uiohook calls it: "G", "F5", "PageUp". See keys.ts. */
   key: string; // single letter or digit, e.g. "G"
   ctrl: boolean;
   shift: boolean;
@@ -90,6 +91,8 @@ export interface Hotkey {
 
 export interface Settings {
   hotkey: Hotkey;
+  /** Price check the item under the cursor. */
+  priceHotkey: Hotkey;
   /** Re-sync the character from PoB2's latest import. */
   syncHotkey: Hotkey;
   /** Show/hide the Settings window as an overlay above the game. */
@@ -109,6 +112,10 @@ export interface Settings {
   resistancePenalty: number;
   /** Let the paired browser addon ask for comparisons (local connection). */
   addonEnabled: boolean;
+  /** Price check: leave unusually cheap listings out of the estimate. */
+  skipCheap: boolean;
+  /** Currencies in prices: short names (d, ex, c) or pictures. */
+  currencyStyle: "text" | "icons";
 }
 
 /** Browser addon connection, as shown in Settings. */
@@ -391,4 +398,146 @@ export interface UpgradeState {
   market?: UpgradeMarket;
   search?: UpgradeSearch;
   results: UpgradeResult[];
+}
+
+// ---------------------------------------------------------------------------
+// Price check
+// ---------------------------------------------------------------------------
+export type PriceListing = UpgradeRequest["listing"];
+
+/** What an item has of one thing: an affix, or a total like Physical DPS. See pricing.lua. */
+export interface PriceTrait {
+  /** Uniques: what to measure the roll from, a bit below the worst one. */
+  floor?: number;
+  key: string;
+  /** Trade site stats, any of them. None: the site can't search for it. */
+  ids: string[];
+  /** The site's filter for a total. */
+  prop?: string;
+  value?: number;
+  text: string;
+  /** How much it says about the item: log2 of how rare the roll is. */
+  weight: number;
+  /** One in so many affixes rolls this well. */
+  oneIn?: number;
+  /** 1 is the best. */
+  tier?: number;
+  tiers?: number;
+  /** Normal affixes can't give this: Breach, corruption and so on. */
+  special?: boolean;
+  negative?: boolean;
+  /** The base's own affix. */
+  implicit?: boolean;
+  /** The user's own: the kind of stat, see price-stats.ts. */
+  added?: string;
+}
+
+/** What one affix gives, or one of the site's pseudo totals. */
+export interface PricePart {
+  ids: string[];
+  value?: number;
+  /** The traits it's already part of. */
+  keys: string[];
+}
+
+/** One stat to pick from. */
+export interface PriceStat {
+  kind: string;
+  /** Any of them. */
+  ids: string[];
+  text: string;
+}
+
+export interface PriceItem {
+  name: string;
+  base: string;
+  type: string;
+  /** As PoB has it: "RARE", "UNIQUE". */
+  rarity: string;
+  level?: number;
+  corrupted: boolean;
+  /** Trade site category. */
+  query: string;
+  /** Attributes this kind of armour needs. */
+  kind?: { str: boolean; dex: boolean; int: boolean };
+  traits: PriceTrait[];
+  parts: PricePart[];
+}
+
+export interface PriceWish {
+  key: string;
+  use: "must" | "nice" | "off";
+  /** The user's own limits. Without them the search picks a minimum. */
+  min?: number;
+  max?: number;
+}
+
+export interface PriceAsked {
+  base?: string;
+  all: Array<{ key: string; text: string; min?: number; max?: number }>;
+  any: Array<{ key: string; text: string; min?: number; max?: number }>;
+  /** How many of any. */
+  least: number;
+}
+
+/** Next to the item being priced, going by the affixes that count. */
+export type PriceRelation = "same" | "better" | "worse" | "mixed";
+
+export interface PriceDiff {
+  text: string;
+  kind: "missing" | "less" | "more" | "extra";
+  /** For an extra affix: its value. */
+  change?: number;
+}
+
+export interface PriceResult extends Pick<UpgradeResult, "id" | "name" | "base" | "type" | "rarity" | "price" | "seller" | "online" | "whisper" | "corrupted" | "implicits" | "mods"> {
+  level?: number;
+  /** When it was listed (ms). */
+  listed?: number;
+  similarity: number;
+  relation: PriceRelation;
+  quality: number;
+  diffs: PriceDiff[];
+  /** The price in the estimate's currency. */
+  worth?: number;
+  /** Costs far less than others that are no better: bait, or a bargain. */
+  cheap?: boolean;
+}
+
+export interface PriceEstimate {
+  low: number;
+  /** What weaker or different ones usually cost. Can be above high. */
+  usual: number;
+  /** Cheapest that's at least as good. None for sale: the item is worth low or more. */
+  high?: number;
+  /** Without high: where it would be if the price keeps climbing with better affixes. */
+  guess?: number;
+  currency: string;
+  from: number;
+  asGood: number;
+  sure: boolean;
+}
+
+export interface PriceState {
+  status: "idle" | "running" | "done" | "error";
+  message: string;
+  waitUntil?: number;
+  item?: PriceItem;
+  wishes: PriceWish[];
+  search?: {
+    id: string;
+    total: number;
+    /** Even closer matches, too few to go by alone. */
+    close?: number;
+    compared: number;
+    more: number;
+    /** From the strictest (0) to the widest search. */
+    step: number;
+    steps: number;
+    asked: PriceAsked;
+  };
+  results: PriceResult[];
+  /** Without the unusually cheap ones, and with them. */
+  estimate?: PriceEstimate;
+  estimateAll?: PriceEstimate;
 }

@@ -1,6 +1,6 @@
 // Exposes a small, typed API to the renderers. No Node access leaks into the pages.
 import { contextBridge, ipcRenderer } from "electron";
-import type { AddonState, AppState, PopupPayload, Settings, UpdateResult, UpgradeChoice, UpgradeMarket, UpgradeOptions, UpgradeRequest, UpgradeState } from "../shared/types";
+import type { AddonState, AppState, PopupPayload, PriceListing, PriceStat, PriceState, PriceTrait, PriceWish, Settings, UpdateResult, UpgradeChoice, UpgradeMarket, UpgradeOptions, UpgradeRequest, UpgradeState } from "../shared/types";
 
 const api = {
   // popup
@@ -14,9 +14,14 @@ const api = {
   getState: (): Promise<AppState> => ipcRenderer.invoke("state:get"),
   onState: (cb: (s: AppState) => void) => ipcRenderer.on("state", (_e, s) => cb(s)),
   reloadCharacter: (): Promise<void> => ipcRenderer.invoke("character:reload"),
+  currencyIcon: (currency: string): Promise<string | undefined> => ipcRenderer.invoke("currency:icon", currency),
   onSettings: (cb: (s: Settings) => void) => ipcRenderer.on("settings", (_e, s) => cb(s)),
 
   updatePob: (): Promise<UpdateResult> => ipcRenderer.invoke("pob:update"),
+
+  /** On while the user is choosing a hotkey: the current ones do nothing. */
+  choosingHotkey: (on: boolean) => ipcRenderer.send("hotkeys:choosing", on),
+  /** A picture as a data: URL, if there is one. */
 
   // settings overlay
   onOverlay: (cb: (on: boolean) => void) => ipcRenderer.on("settings:overlay", (_e, on) => cb(on)),
@@ -39,6 +44,20 @@ const api = {
   openUpgradeSearch: (): Promise<void> => ipcRenderer.invoke("upgrades:open"),
   findUpgrade: (listing: string): Promise<void> => ipcRenderer.invoke("upgrades:find", listing),
   copyWhisper: (listing: string): Promise<boolean> => ipcRenderer.invoke("upgrades:whisper", listing),
+
+  // price check
+  priceState: (): Promise<PriceState> => ipcRenderer.invoke("price:state"),
+  onPrice: (cb: (s: PriceState) => void) => ipcRenderer.on("price", (_e, s) => cb(s)),
+  /** Without a text: the item on the clipboard. */
+  startPrice: (listing: PriceListing, itemText?: string): Promise<void> => ipcRenderer.invoke("price:start", listing, itemText),
+  refinePrice: (wishes: PriceWish[], added: PriceTrait[], listing: PriceListing): Promise<void> => ipcRenderer.invoke("price:refine", wishes, added, listing),
+  priceStats: (): Promise<PriceStat[]> => ipcRenderer.invoke("price:stats"),
+  movePrice: (by: 1 | -1): Promise<void> => ipcRenderer.invoke("price:move", by),
+  morePrice: (): Promise<void> => ipcRenderer.invoke("price:more"),
+  stopPrice: (): Promise<void> => ipcRenderer.invoke("price:stop"),
+  openPriceSearch: (): Promise<void> => ipcRenderer.invoke("price:open"),
+  findPriced: (listing: string): Promise<void> => ipcRenderer.invoke("price:find", listing),
+  copyPriceWhisper: (listing: string): Promise<boolean> => ipcRenderer.invoke("price:whisper", listing),
   onShowTab: (cb: (tab: string) => void) => ipcRenderer.on("tab", (_e, tab) => cb(tab)),
 
   // app
