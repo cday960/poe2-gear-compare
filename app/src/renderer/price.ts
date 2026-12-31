@@ -1,7 +1,8 @@
 // "Price check" tab: what to ask for, similar items for sale and what they suggest it's worth.
 import { addedTrait, findStats, STAT_KINDS } from "../shared/price-stats";
+import { convert, fitting } from "../shared/money";
 import type { PriceDiff, PriceEstimate, PriceListing, PriceResult, PriceStat, PriceState, PriceTrait, PriceWish, Settings } from "../shared/types";
-import { $, el, money, priceFormat } from "./common";
+import { $, CURRENCY, el, money, priceFormat } from "./common";
 
 const valueFormat = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
 const SAVED = "price-listing";
@@ -14,7 +15,9 @@ const RELATION: Record<PriceResult["relation"], [string, string]> = {
 
 const amount = (n: number) => (n >= 10000 ? "10,000+" : valueFormat.format(n));
 const rounded = (n: number) => priceFormat.format(n >= 20 ? Math.round(n) : Math.round(n * 10) / 10 || Math.round(n * 100) / 100);
-const cost = (n: number, currency: string, mark = "") => money(rounded(n) + mark, currency);
+/** For conversions, where a price can be a tiny part of a Divine Orb. */
+const smallFormat = new Intl.NumberFormat("en-US", { maximumSignificantDigits: 2 });
+const converted = (n: number) => (n < 1 ? smallFormat.format(n) : rounded(n));
 /** "+120 to maximum Life" from "# to maximum Life" and 120. */
 function filled(t: Pick<PriceTrait, "text" | "value" | "prop">): string {
   if (t.value === undefined) return bare(t.text);
@@ -291,6 +294,35 @@ export function initPrice(app: () => Settings, save: (patch: Partial<Settings>) 
     renderTraits();
   }
 
+  /** In divine, or below about one in whichever of exalted and chaos the listings use more. */
+  const fit = (n: number, currency: string) => fitting({ amount: n, currency }, state.worths ?? {}, state.results.flatMap((r) => r.price?.currency ?? []));
+  const cost = (n: number, currency: string, mark = "") => {
+    const m = fit(n, currency);
+    return money(rounded(m.amount) + mark, m.currency);
+  };
+  const tipRow = (label: string, value?: Node | string) => {
+    const row = el("div", "tip-row");
+    row.append(el("span", "", label), value ?? "");
+    return row;
+  };
+  /** The price in each main currency, and what those are worth. */
+  function conversions(e: PriceEstimate): HTMLElement[] {
+    const worths = state.worths ?? {};
+    const known = ["divine", "exalted", "chaos"].filter((c) => convert({ amount: 1, currency: e.currency }, c, worths) !== undefined);
+    if (known.length < 2) return [];
+    const show = (n: number, c: string) => converted(convert({ amount: n, currency: e.currency }, c, worths)!);
+    const box = el("div", "pc-rates");
+    for (const c of known) {
+      const [low, high] = [show(e.low, c), e.high === undefined ? undefined : show(e.high, c)];
+      const single = high !== undefined && (high === low || e.high! / Math.max(e.low, 1e-9) < 1.1);
+      box.append(tipRow(`In ${CURRENCY[c]}`, money(high === undefined ? `${low}+` : single ? high : `${low} – ${high}`, c)));
+    }
+    const [first, ...others] = known;
+    const rate = el("div", "muted");
+    rate.append(money("1", first), ...others.flatMap((c) => [" = ", money(converted(convert({ amount: 1, currency: first }, c, worths)!), c)]));
+    box.append(rate);
+    return [box];
+  }
   /** 10 – 30, or 4.4+ when nothing as good is for sale. */
   function range(e: PriceEstimate): Array<Node | string> {
     if (e.high === undefined) {
@@ -305,16 +337,12 @@ export function initPrice(app: () => Settings, save: (patch: Partial<Settings>) 
     return e.high / Math.max(e.low, 1e-9) < 1.1 ? ["~", cost(e.high, e.currency)] : [cost(e.low, e.currency), " – ", cost(e.high, e.currency)];
   }
   function reasons(e: PriceEstimate): HTMLElement[] {
-    const line = (label: string, value?: Node) => {
-      const row = el("div", "tip-row");
-      row.append(el("span", "", label), value ?? "");
-      return row;
-    };
     const others = e.from - e.asGood;
     return [
-      e.high === undefined ? line("As good as yours: none for sale") : line(`Cheapest of ${e.asGood} at least as good`, cost(e.high, e.currency)),
-      ...(others ? [line(`Usual price of ${others} weaker or different`, cost(e.usual, e.currency))] : []),
-      ...(e.guess ? [line("Guess, from how prices climb with better affixes", cost(e.guess, e.currency))] : []),
+      ...conversions(e),
+      e.high === undefined ? tipRow("As good as yours: none for sale") : tipRow(`Cheapest of ${e.asGood} at least as good`, cost(e.high, e.currency)),
+      ...(others ? [tipRow(`Usual price of ${others} weaker or different`, cost(e.usual, e.currency))] : []),
+      ...(e.guess ? [tipRow("Guess, from how prices climb with better affixes", cost(e.guess, e.currency))] : []),
       el("div", "muted", `${e.sure ? "" : "Rough: there are few close matches. "}Asking prices, not sales.`),
     ];
   }
@@ -337,12 +365,13 @@ export function initPrice(app: () => Settings, save: (patch: Partial<Settings>) 
     if (!search) return;
     $("pc-count").textContent = `${amount(search.total)} for sale · ${search.compared} compared · step ${search.step + 1} of ${search.steps}`;
     const asks = (list: typeof search.asked.all) => list.map((a) => `${bare(a.text)}${a.min === undefined ? "" : ` ${valueFormat.format(a.min)}${a.max === undefined ? "+" : ""}`}${a.max === undefined ? "" : ` up to ${valueFormat.format(a.max)}`}`).join(", ");
-    const { base, all, any, least } = search.asked;
+    const { base, all, any, least, dropped } = search.asked;
     $("pc-asked").replaceChildren(...[
       `${amount(search.total)} for sale match${search.close ? `, plus ${search.close} closer` : ""}.${search.total > 50 ? " The site only names the 50 cheapest." : ""}`,
       base ? `Only ${base}` : "",
       all.length ? `Has ${asks(all)}` : "",
       any.length ? `At least ${least} of: ${asks(any)}` : "",
+      dropped.length ? `Not asked for, as the trade site found that too complex: ${dropped.map(bare).join(", ")}` : "",
       "Step 1 is the same item, the last one anything like it.",
     ].filter(Boolean).map((line) => el("div", "", line)));
   }
@@ -385,7 +414,7 @@ export function initPrice(app: () => Settings, save: (patch: Partial<Settings>) 
     for (const m of r.implicits) more.append(el("div", "muted", m));
     for (const m of r.mods) more.append(el("div", "", m));
     const foot = el("div", "row");
-    if (r.price && r.worth && state.estimateAll && r.price.currency !== state.estimateAll.currency) {
+    if (r.price && r.worth && state.estimateAll && r.price.currency !== fit(r.worth, state.estimateAll.currency).currency) {
       const worth = el("span", "muted", "Worth ");
       worth.append(cost(r.worth, state.estimateAll.currency));
       foot.append(worth);

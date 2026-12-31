@@ -30,10 +30,13 @@ return function(commands, ctx)
 	-- Slot names for PoB's list of trade site categories.
 	local function categoryOf(item)
 		local kind = item.type
+		-- PoB would search for flasks.
+		if kind == "Charm" then return end
 		if kind == "Ring" then return (ctx.tradeCategory("Ring 1", item)) end
 		if kind == "Jewel" then return (ctx.tradeCategory("Jewel", item)) end
 		local query = ctx.tradeCategory(kind, item)
-		if not query and (item.base.weapon or item.base.armour or kind == "Quiver") then query = ctx.tradeCategory("Weapon 1", item) end
+		-- Sceptres, wands and staves have no weapon data in PoB. Its list gives nothing for what isn't held.
+		if not query then query = ctx.tradeCategory("Weapon 1", item) end
 		return query
 	end
 
@@ -257,6 +260,8 @@ return function(commands, ctx)
 			add("total_attributes", value, true)
 		end
 	end
+
+	ctx.addTotals = addTotals
 
 	-- An affix on a weapon or armour that is part of its own damage or defences reads exactly like this.
 	-- The site marks only some of them as "(Local)".

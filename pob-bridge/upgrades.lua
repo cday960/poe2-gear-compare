@@ -274,6 +274,65 @@ return function(commands, ctx)
 		return (entry.tradeMod.text:gsub("%s*%(Local%)", ""))
 	end
 
+	-- The site's pseudo totals that can be a must-have: cold resistance from a cold and from a fire and cold
+	-- affix together. line: how to give a test item that much; share: of the total, in each of its parts.
+	local TOTALS = {
+		total_life = { side = "Prefix", line = "+%d to maximum Life" },
+		total_mana = { side = "Prefix", line = "+%d to maximum Mana" },
+		total_energy_shield = { side = "Prefix", line = "+%d to maximum Energy Shield" },
+		total_strength = { side = "Suffix", line = "+%d to Strength" },
+		total_dexterity = { side = "Suffix", line = "+%d to Dexterity" },
+		total_intelligence = { side = "Suffix", line = "+%d to Intelligence" },
+		total_attributes = { side = "Suffix", line = "+%d to all Attributes", share = 3 },
+		total_fire_resistance = { side = "Suffix", line = "+%d%% to Fire Resistance" },
+		total_cold_resistance = { side = "Suffix", line = "+%d%% to Cold Resistance" },
+		total_lightning_resistance = { side = "Suffix", line = "+%d%% to Lightning Resistance" },
+		total_chaos_resistance = { side = "Suffix", line = "+%d%% to Chaos Resistance" },
+		total_elemental_resistance = { side = "Suffix", line = "+%d%% to all Elemental Resistances", share = 3 },
+		total_resistance = { side = "Suffix", line = "+%d%% to all Elemental Resistances", share = 3 },
+	}
+	-- What each total can get from the affixes of an item type.
+	--   min, max: of the smallest affix, and of all of them together; best: the most one affix gives
+	--   only: the affix that gives nothing else, by stat id
+	local totalsByCategory = {}
+	local function totalsOf(category)
+		if totalsByCategory[category] then return totalsByCategory[category] end
+		local totals = {}
+		totalsByCategory[category] = totals
+		for _, entry in pairs(queryMods.Explicit) do
+			local range = affixRange(entry, category)
+			if range and range.max > 0 then
+				local gives, whole = {}, {}
+				ctx.addTotals((affixText(entry):gsub("#", "1")), function(name, amount, all)
+					gives[name] = (gives[name] or 0) + amount
+					whole[name] = all
+					if name:find("^total_%a+_resistance$") and name ~= "total_chaos_resistance" then
+						gives.total_elemental_resistance = (gives.total_elemental_resistance or 0) + amount
+					end
+				end)
+				for name, each in pairs(gives) do
+					if TOTALS[name] then
+						local t = totals[name] or { min = math.huge, max = 0, best = 0, only = {} }
+						totals[name] = t
+						t.min, t.max, t.best = math.min(t.min, range.min * each), t.max + range.max * each, math.max(t.best, range.max * each)
+						if whole[name] and name ~= "total_attributes" or gives.total_resistance == 1 and name:find("^total_%a+_resistance$") then t.only[entry.tradeMod.id] = true end
+					end
+				end
+			end
+		end
+		return totals
+	end
+	local totalTexts
+	local function totalText(name)
+		if not totalTexts then
+			totalTexts = {}
+			for _, group in ipairs(LoadModule("Data/TradeSiteStats.lua")) do
+				for _, entry in ipairs(group.entries) do totalTexts[entry.id] = (entry.text:gsub("^%+", "")) end
+			end
+		end
+		return totalTexts[PSEUDO .. name:gsub("^total_", "")]
+	end
+
 	function commands.upgradeSlots()
 		ctx.requireLoaded()
 		local slots, affixes, types = {}, {}, {}
@@ -327,7 +386,15 @@ return function(commands, ctx)
 								list[#list + 1] = { id = entry.tradeMod.id, text = affixText(entry), min = range.min, max = range.max }
 							end
 						end
-						table.sort(list, function(x, y) return x.text < y.text end)
+						for name, t in pairs(totalsOf(category)) do
+							if totalText(name) then
+								list[#list + 1] = { id = PSEUDO .. name:gsub("^total_", ""), text = totalText(name), min = t.min, max = t.max, total = true }
+							end
+						end
+						table.sort(list, function(x, y)
+							if x.total ~= y.total then return x.total or false end
+							return x.text < y.text
+						end)
 						affixes[category] = list
 					end
 				end
@@ -569,6 +636,45 @@ return function(commands, ctx)
 		return pool
 	end
 
+	-- Affixes that don't roll normally: desecrated ones and corruptions. The site has an id per source.
+	local siteTexts
+	local function rarePool(target, level)
+		if not siteTexts then
+			siteTexts = {}
+			for _, group in ipairs(LoadModule("Data/TradeSiteStats.lua")) do
+				for _, entry in ipairs(group.entries) do siteTexts[entry.id] = entry.text end
+			end
+		end
+		local best = {}
+		for _, source in ipairs({ "Desecrated", "Corruption" }) do
+			for _, mod in pairs(data.itemMods[source] or {}) do
+				if (mod.level or 0) <= level and mod.weightKey and mod.tradeHashes and mod[1] and not mod[2] then
+					for i, key in ipairs(mod.weightKey) do
+						if target.base.tags[key] then
+							if mod.weightVal[i] > 0 then
+								local hash, lines = next(mod.tradeHashes)
+								local text = lines and lines[1] and average(lines[1])
+								if text and not next(mod.tradeHashes, hash) and (not best[hash] or tradeValue(text) > best[hash].value) then
+									local ids = {}
+									for _, kind in ipairs({ "explicit", "desecrated", "enchant" }) do
+										local id = kind .. ".stat_" .. tostring(hash)
+										if siteTexts[id] then ids[#ids + 1] = id end
+									end
+									if #ids > 0 then best[hash] = { name = text, lines = { text }, ids = ids, text = siteTexts[ids[1]], value = tradeValue(text) } end
+								end
+							end
+							break
+						end
+					end
+				end
+			end
+		end
+		local pool = {}
+		for _, affix in pairs(best) do pool[#pool + 1] = affix end
+		table.sort(pool, function(a, b) return a.name < b.name end)
+		return pool
+	end
+
 	-- A must-have affix as an item line, and whether it uses up a prefix or a suffix.
 	local function lockedAffix(target, want, pool)
 		for _, affix in ipairs(pool) do
@@ -589,6 +695,20 @@ return function(commands, ctx)
 			end
 		end
 		error("that affix can't appear on this item type", 0)
+	end
+
+	-- A total as a must-have: the line that gives it, and how many affixes it takes up.
+	local function lockedTotal(target, want, pool)
+		local name = "total_" .. want.id:sub(#PSEUDO + 1)
+		local t, kind = totalsOf(target.category)[name], TOTALS[name]
+		if not t then error("that total can't appear on this item type", 0) end
+		local min = math.max(want.min or 0, 1)
+		local groups = {}
+		for _, affix in ipairs(pool) do
+			if #affix.stats == 1 and t.only[affix.stats[1].id] then groups[#groups + 1] = affix.group end
+		end
+		return { name = (totalText(name):gsub("#", tostring(min))), lines = { kind.line:format(math.ceil(min / (kind.share or 1))) }, groups = groups,
+			side = kind.side, takes = math.ceil(min / t.best), stats = { { id = want.id, text = totalText(name), value = min } }, id = want.id, min = want.min }
 	end
 
 	-- What the new item has to bring so that nothing is lost: resistances (depending on what the
@@ -693,9 +813,12 @@ return function(commands, ctx)
 		job.phase = "affixes"
 		local pool = affixPool(target, level)
 		local locked, lockedGroups, side = {}, {}, { Prefix = 0, Suffix = 0 }
+		local sums = {}
 		for _, want in ipairs(mustHave) do
-			local affix = lockedAffix(target, want, pool)
-			if not (affix.group and lockedGroups[affix.group]) then
+			local sum = want.id:sub(1, #PSEUDO) == PSEUDO
+			if sum then sums[#sums + 1] = lockedTotal(target, want, pool) end
+			local affix = not sum and lockedAffix(target, want, pool)
+			if affix and not (affix.group and lockedGroups[affix.group]) then
 				locked[#locked + 1] = affix
 				if affix.group then lockedGroups[affix.group] = true end
 				if affix.type then side[affix.type] = side[affix.type] + 1 end
@@ -704,6 +827,19 @@ return function(commands, ctx)
 		if side.Prefix > maxSide or side.Suffix > maxSide then
 			error(maxSide == 1 and "no magic item can have all of those affixes: at most one prefix and one suffix"
 				or "no item can have all of those affixes: at most 3 prefixes and 3 suffixes", 0)
+		end
+
+		-- Totals come last: another must-have can be part of one. Then that one is on the test item already.
+		for _, sum in ipairs(sums) do
+			local has = false
+			for _, group in ipairs(sum.groups) do has = has or lockedGroups[group] end
+			if has then
+				sum.lines = {}
+			else
+				side[sum.side] = math.min(maxSide, side[sum.side] + sum.takes)
+				for _, group in ipairs(sum.groups) do lockedGroups[group] = true end
+			end
+			locked[#locked + 1] = sum
 		end
 
 		-- Leave room for the resistances and attributes the item has to have.
@@ -746,6 +882,31 @@ return function(commands, ctx)
 				left[affix.type] = left[affix.type] - 1
 				candidates[#candidates + 1] = affix
 			end
+		end
+
+		-- Nothing that rolls normally helps: an affix that's only desecrated or corrupted might.
+		if #candidates == 0 and #locked == 0 and maxSide > 1 then
+			local rare = rarePool(target, level)
+			for _, affix in ipairs(rare) do affix.score = rate({ affix }) end
+			table.sort(rare, function(a, b)
+				if a.score ~= b.score then return a.score > b.score end
+				return a.name < b.name
+			end)
+			local sets, focuses = {}, {}
+			for _, affix in ipairs(rare) do
+				if #sets < SETS and affix.score - blank > 0.0005 then
+					local any = {}
+					for i, id in ipairs(affix.ids) do any[i] = { id = id, text = affix.text, min = affix.value } end
+					sets[#sets + 1] = { affixes = { { name = affix.name, required = false, rare = true } }, stats = { { id = affix.ids[1], text = affix.text, value = affix.value } }, score = affix.score }
+					focuses[#focuses + 1] = { roll = 1, score = affix.score, core = {}, any = any, sources = true }
+				end
+			end
+			refine = function(index, without)
+				if not focuses[index] then error("that set of affixes isn't there any more", 0) end
+				if #without > 0 then error("pick at least one affix to search for", 0) end
+				return { focus = focuses[index] }
+			end
+			return { sets = sets, weights = {}, blank = blank, focus = focuses[1] }
 		end
 
 		local root = { affixes = locked, used = {}, side = side, score = rate(locked) }

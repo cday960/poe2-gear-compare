@@ -22,7 +22,7 @@ const defence = process.argv.includes("--defence");
 const minions = process.argv.includes("--sceptre");
 const many = process.argv.includes("--many");
 const pricing = process.argv.includes("--price");
-const port = defence ? 9344 : minions ? 9345 : many ? 9346 : pricing ? 9347 : 9343;
+const port = Number(process.env.TEST_PORT) || (defence ? 9344 : minions ? 9345 : many ? 9346 : pricing ? 9347 : 9343);
 const out = resolve(process.argv.slice(2).find((a) => !a.startsWith("--")) ?? join(tmpdir(), `poe2-upgrade-test${defence ? "-defence" : minions ? "-sceptre" : many ? "-many" : pricing ? "-price" : ""}`));
 rmSync(out, { recursive: true, force: true });
 mkdirSync(join(out, "app"), { recursive: true });
@@ -43,7 +43,12 @@ const seen = [];
 let over = 0;
 const totals = [];
 let refuse = false;
+/** More affixes than this in one search are too complex for the site. */
+let most = Infinity, refused = 0;
 let limitAt = Infinity;
+/** How long a reply takes (ms). About what the real one needs. */
+let latency = () => 200;
+let onTheirWay = 0, together = 0;
 const belt = (n, i) => ({ ...sword(n, i), item: { ...sword(n, i).item, name: `Mock Belt ${n}-${i}`, typeLine: "Rawhide Belt", baseType: "Rawhide Belt", requirements: [],
   // Every other one has all resistances, the rest only fire, but plenty of it.
   explicitMods: [`+${900 + i} to maximum Life`, "+60 to Strength", "+60 to Dexterity", "+60 to Intelligence", ...(i % 2 ? ["+80% to Fire Resistance"] : ["Fire", "Cold", "Lightning", "Chaos"].map((el) => `+45% to ${el} Resistance`))].map((description) => ({ description })) } });
@@ -78,10 +83,13 @@ const server = createServer(async (req, res) => {
     const picture = process.env.TEST_ICONS ? readFileSync(join(process.env.TEST_ICONS, name)) : Buffer.from("UklGRiQAAABXRUJQVlA4IBgAAAAwAQCdASoBAAEAAwA0JaQAA3AA/vuUAAA=", "base64");
     return res.writeHead(200, { "Content-Type": "image/webp" }).end(picture);
   }
-  seen.push({ at: Date.now(), kind, url: req.url, headers: req.headers, body: body && JSON.parse(body) });
+  const query = kind === "search" ? JSON.parse(body).query : undefined;
+  // Looking on from a higher price. Without a market there's nothing there, and the tests that count searches don't mean these.
+  const part = !!query?.filters.trade_filters?.filters.price?.min && !market;
+  seen.push({ at: Date.now(), kind: part ? "part" : kind, url: req.url, headers: req.headers, body: body && JSON.parse(body) });
   if (!kind) return res.writeHead(404).end();
   const now = Date.now();
-  hits[kind].push(now);
+  const nth = hits[kind].push(now);
   const count = (p) => hits[kind].filter((t) => t > now - p * 1000).length;
   const isOver = RULES[kind].some(([max, p]) => count(p) > max);
   if (isOver) over++;
@@ -91,23 +99,30 @@ const server = createServer(async (req, res) => {
   res.setHeader("X-Rate-Limit-Rules", "Ip");
   res.setHeader("X-Rate-Limit-Ip", RULES[kind].map((r) => r.join(":")).join(","));
   res.setHeader("X-Rate-Limit-Ip-State", RULES[kind].map(([, p]) => `${count(p)}:${p}:0`).join(","));
-  if (kind === "fetch" && hits.fetch.length >= limitAt) return res.writeHead(429, { "Retry-After": "600" }).end("{}");
+  together = Math.max(together, ++onTheirWay);
+  await sleep(part ? 2000 : latency(kind, nth));
+  onTheirWay--;
+  // Stopped meanwhile: it mustn't use up an answer meant for the next search.
+  if (res.destroyed) return;
+  if (kind === "fetch" && nth >= limitAt) return res.writeHead(429, { "Retry-After": "600" }).end("{}");
   if (isOver) return res.writeHead(429, { "Retry-After": "60" }).end("{}");
+  if (part) return res.end(JSON.stringify({ id: "part", total: 0, result: [] }));
   if (kind === "search") {
     // Like the real site without a login: refuses weighted searches.
-    if (seen.at(-1).body.query.stats.some((g) => g.type === "weight")) return res.writeHead(400).end(JSON.stringify({ error: { code: 2, message: "Query is too complex. Logging in will increase this limit" } }));
+    if (query.stats.some((g) => g.type === "weight")) return res.writeHead(400).end(JSON.stringify({ error: { code: 2, message: "Query is too complex. Logging in will increase this limit" } }));
+    if (query.stats.flatMap((g) => g.filters).length > most) refuse = !!++refused;
     if (refuse) { refuse = false; return res.writeHead(400).end(JSON.stringify({ error: { code: 2, message: "Query is too complex. Please reduce the amount of filters used." } })); }
     const n = ++searches;
     // As the real site seems to: jewellery has no attribute requirements, and limiting them finds nothing.
-    const { type_filters: type, req_filters: req } = seen.at(-1).body.query.filters;
+    const { type_filters: type, req_filters: req } = query.filters;
     if (type.filters.category.option.startsWith("accessory") && ["str", "dex", "int"].some((a) => req?.filters[a])) return res.end(JSON.stringify({ id: `q${n}`, total: 0, result: [] }));
     if (shop) {
-      const ids = shop(seen.at(-1).body.query);
+      const ids = shop(query);
       return res.end(JSON.stringify({ id: `q${n}`, total: ids.length, result: ids.slice(0, 50) }));
     }
     if (market) {
       // Sorted by price, names 50, understands prices: enough for going on after the first 50.
-      const p = seen.at(-1).body.query.filters.trade_filters?.filters.price ?? {};
+      const p = query.filters.trade_filters?.filters.price ?? {};
       const match = market.filter((m) => (!p.min || m.price >= p.min) && (!p.max || m.price <= p.max));
       return res.end(JSON.stringify({ id: `q${n}`, total: match.length, result: match.slice(0, 50).map((m) => m.id) }));
     }
@@ -127,7 +142,7 @@ let child;
 try {
   const characterFile = join(out, "character.json");
   if (minions) writeFileSync(characterFile, character());
-  writeFileSync(join(out, "app", "settings.json"), JSON.stringify(minions ? { pobCachePath: characterFile } : {}));
+  writeFileSync(join(out, "app", "settings.json"), JSON.stringify(minions ? { pobCachePath: characterFile, selectedSkills: ["Some Old Skill"] } : process.env.TEST_CHARACTER ? { pobCachePath: resolve(process.env.TEST_CHARACTER) } : {}));
   child = spawn(join(root, "app", "node_modules", "electron", "dist", "electron.exe"), [".", `--user-data-dir=${join(out, "app")}`, "--background", "--settings", `--remote-debugging-port=${port}`],
     { cwd: join(root, "app"), stdio: "ignore", env: { ...process.env, TRADE_MOCK_HOST: `http://127.0.0.1:${server.address().port}` } });
   const page = await until(async () => (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((t) => /settings\.html/.test(t.url)), "settings window");
@@ -185,10 +200,10 @@ try {
     const count = (kind) => seen.filter((r) => r.kind === kind).length;
     check("one run is 1 search and 5 fetches", count("search") === 1 && count("fetch") === 5, `${count("search")} + ${count("fetch")}`);
     const asked = () => seen.filter((r) => r.kind === "fetch").flatMap((r) => r.url.split("/fetch/")[1].split("?")[0].split(",")).map((x) => Number(x.split("-")[1]));
-    check("the 10 cheapest and 10 spread over the rest come first", asked()[9] === 9 && asked()[19] === 49, asked().slice(0, 20).join(" "));
+    check("the 10 cheapest and 10 spread over the rest come first", Math.max(...asked().slice(0, 20)) === 49 && Array.from({ length: 10 }, (_, i) => i).every((i) => asked().slice(0, 20).includes(i)), asked().slice(0, 20).join(" "));
     check("all 50 the site names are checked, none twice", new Set(asked()).size === 50 && asked().length === 50);
-    const gaps = seen.slice(1).map((r, i) => (r.at - seen[i].at) / 1000);
-    check("after the first 20, requests are 5 seconds apart", gaps.slice(2).every((g) => g >= 4.9) && gaps.every((g) => g >= 1.9), gaps.map((g) => g.toFixed(1)).join(" "));
+    const spent = (seen.at(-1).at - seen[0].at) / 1000;
+    check("listings are loaded together, at most 3 requests at once, without waits", together >= 2 && together <= 3 && spent < 6, `${together} at once, all within ${spent.toFixed(1)} s`);
     const plain = seen.filter((r) => r.kind === "search").map((r) => r.body);
     const q = plain[0].query;
     check("price, level and attribute limits are in the search", q.filters.trade_filters.filters.price.max === 5 && q.filters.req_filters.filters.lvl.max > 0 && q.filters.req_filters.filters.str?.max > 0, JSON.stringify(q.filters.req_filters.filters));
@@ -210,6 +225,8 @@ try {
 
     const idle = () => until(() => app(`(async()=>(await window.api.upgradeState()).status!=="running")()`), "more listings");
     // Another search, stopped after the first 20 and then continued.
+    const loadedSoFar = hits.fetch.length;
+    latency = (kind, nth) => (kind === "fetch" && nth > loadedSoFar + 2 ? 3000 : 200);
     await app(`document.getElementById("up-price").value="6"; document.getElementById("up-go").click()`);
     await until(() => app(`(async()=>(await window.api.upgradeState()).results.length === 20)()`), "first 20");
     await sleep(200);
@@ -225,13 +242,14 @@ try {
 
     // The site asks for a break later on.
     const fetched = count("fetch");
-    limitAt = fetched + 2;
+    latency = () => 1000;
+    limitAt = hits.fetch.length + 2;
     await app(`document.getElementById("up-more").click()`);
     await sleep(300);
     check("the last ranking stays up while more are checked", await app(`!!document.querySelector(".up-card") && document.getElementById("up-go").textContent === "Stop"`));
     await idle();
     after = await app("window.api.upgradeState()");
-    check("continuing needs no new search", count("search") === searched + 1 && count("fetch") === fetched + 2);
+    check("continuing needs no new search", count("search") === searched + 1 && count("fetch") >= fetched + 2 && count("fetch") <= fetched + 3);
     check("asked for a break: says so and keeps what it has", after.status === "error" && /asked for a break/.test(after.message) && after.results.length === 30, `${after.message} ${after.results.length} kept`);
     check("an opened affix list stays open when results come in", await app(`!!document.querySelector("#up-results details[open]")`));
     const sent = seen.length;
@@ -268,6 +286,7 @@ try {
         item: { name: `Mock Ring ${i}`, typeLine: "Amethyst Ring", baseType: "Amethyst Ring", rarity: "Rare", ilvl: 81, requirements: [], implicitMods: [{ description: "+12% to [Resistances|Chaos Resistance]" }],
           explicitMods: [r.life && `+${r.life} to maximum Life`, r.res && `+${Math.ceil(r.res / 2)}% to [Resistances|Fire Resistance]`, r.res && `+${Math.floor(r.res / 2)}% to [Resistances|Cold Resistance]`, r.light && `Adds 1 to ${2 * r.light - 1} [Lightning|Lightning] damage to Attacks`, r.int && `+${r.int} to Intelligence`].filter(Boolean).map((description) => ({ description })) } };
     };
+    const [ringShop, ringSelling] = [shop, selling];
     const ring = (m) => ["Item Class: Rings", "Rarity: Rare", "Storm Loop", "Amethyst Ring", "--------", "Item Level: 80", "--------", "+12% to Chaos Resistance (implicit)", "--------", `+${m.life} to maximum Life`, `+${Math.ceil(m.res / 2)}% to Fire Resistance`, `+${Math.floor(m.res / 2)}% to Cold Resistance`, `Adds 1 to ${2 * m.light - 1} Lightning Damage to Attacks`, `+${m.int} to Intelligence`].join("\n");
     const done = () => until(() => app(`(async()=>{const s=await window.api.priceState(); return s.status!=="running" && s})()`), "price check", 60_000);
     const text = (id) => app(`document.getElementById("${id}").textContent`);
@@ -286,8 +305,8 @@ try {
     check("finished without an error", s.status === "done" && !s.message, s.message);
     check("resistances are one total, and the implicit isn't asked for", s.item.traits.some((t) => t.key === "elemental" && t.value === 95) && s.wishes.filter((w) => w.use === "nice").length === 4 && s.wishes.find((w) => w.key === "chaos").use === "off", JSON.stringify(s.wishes));
     check("at most 3 searches and 2 fetches, never over the limits", (kinds(0).match(/s/g) ?? []).length <= 3 && (kinds(0).match(/f/g) ?? []).length <= 2 && over === 0, kinds(0));
-    const gaps = seen.slice(1).map((r, i) => (r.at - seen[i].at) / 1000);
-    check("requests are at least 2 seconds apart", gaps.every((g) => g >= 1.9), gaps.map((g) => g.toFixed(1)).join(" "));
+    const spent = (seen.at(-1).at - seen[0].at) / 1000;
+    check("no waits in between, and the listings are loaded together", spent < 3 && together === 2, `${kinds(0)} within ${spent.toFixed(1)} s, ${together} at once`);
     check("enough similar ones, not too many", s.search.total >= 10 && s.search.total <= 50, String(s.search.total));
     check("the closest matches come first", s.results.length >= Math.min(20, s.search.total) && s.results.every((r, i) => !i || r.similarity <= s.results[i - 1].similarity), `${s.results.length}`);
     const right = worth(mine);
@@ -315,7 +334,7 @@ try {
     await style("icons");
     const [worthIcons, listIcons] = [await pictures("#pc-price"), await pictures("#pc-results")];
     check("Settings can show pictures instead, also in prices already on screen", worthIcons.length >= 1 && worthIcons.every((x) => x === "divine") && listIcons.includes("exalted") && !listIcons.includes("text") && (await app("window.api.getSettings()")).currencyStyle === "icons", [...new Set(listIcons)].join());
-    check("each picture is fetched once, and nothing from the trade site", asked.icons.length === 2 && new Set(asked.icons).size === 2 && seen.length === requests, asked.icons.join());
+    check("each picture is fetched once, and nothing from the trade site", asked.icons.length === 3 && new Set(asked.icons).size === 3 && seen.length === requests, asked.icons.join());
     await shot("pictures.png");
     await app(`document.getElementById("tab-settings").click()`);
     await app(`document.getElementById("opt-currency").scrollIntoView({ block: "center" })`);
@@ -328,7 +347,7 @@ try {
     const at = await app(`(({x, y}) => ({x: x + 10, y: y + 10}))(document.getElementById("pc-price").getBoundingClientRect())`);
     await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", ...at });
     await sleep(200);
-    check("the explanation only shows when pointing at the price", hidden === "none" && (await tip()) === "block" && /at least as good/.test(await text("pc-why")), await text("pc-why"));
+    check("the explanation only shows when pointing at the price", hidden === "none" && (await tip()) === "block" && /Cheapest of \d+ at least as good.*Usual price of \d+ weaker or different/.test(await text("pc-why")), await text("pc-why"));
     check("and all of it is in the window", await app(`(({ left, right }) => left >= 0 && right <= innerWidth)(document.getElementById("pc-why").getBoundingClientRect())`));
     await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1, y: 1 });
     // The same by keyboard, which taking the picture doesn't disturb.
@@ -469,6 +488,39 @@ try {
     check("a unique with a good roll is priced against good rolls", andvarius.status === "done" && andvarius.estimate?.high === 10 && andvarius.estimate.low === 10 && andvarius.estimate.currency === "chaos" && andvarius.results.every((r) => r.price.amount >= 10), JSON.stringify(andvarius.estimate) + andvarius.message);
     check("with one search and two requests for listings", kinds(from) === "sff", kinds(from));
 
+    // The same for 0.3 divine: most listings say so, more of the others are in chaos (20 to a divine) than in exalted.
+    const inChaos = selling;
+    let served = 0;
+    selling = (n, i) => { const l = inChaos(n, i), nth = served++ % 10; l.listing.price = nth < 6 ? { amount: 0.3, currency: "divine" } : nth < 9 ? { amount: 6, currency: "chaos" } : { amount: 30, currency: "exalted" }; return l; };
+    await app(`document.getElementById("pc-refine").click()`);
+    await sleep(300);
+    const small = await done();
+    await sleep(200);
+    check("less than a divine is shown in what the other listings use", small.estimate?.currency === "divine" && (await text("pc-price")) === "~6c", `${JSON.stringify(small.estimate)} ${await text("pc-price")}`);
+    const rates = await app(`[...document.querySelectorAll("#pc-why .pc-rates > div")].map((r) => r.textContent)`);
+    check("pointing at it shows it in all three currencies", JSON.stringify(rates) === JSON.stringify(["In divine0.3d", "In exalted30ex", "In chaos6c", "1d = 100ex = 20c"]), JSON.stringify(rates));
+    check("listings keep the price their seller asks", (await app(`[...document.querySelectorAll("#pc-results .money")].map((m) => m.textContent)`)).includes("0.3d"));
+    await app(`document.querySelector(".pc-worth .tip-host").focus({ focusVisible: true })`);
+    await shot("rates.png");
+    await app(`document.activeElement.blur()`);
+
+    // The site takes fewer filters than it used to.
+    [shop, selling] = [ringShop, ringSelling];
+    most = 3;
+    await app(`window.api.startPrice("securable", ${JSON.stringify(ring({ ...mine, life: 104 }))})`);
+    const fewer = await done();
+    await sleep(200);
+    check("too complex: goes on with fewer affixes", fewer.status === "done" && !fewer.message && fewer.results.length > 0 && refused >= 1 && refused <= 2, `${refused} refused, ${fewer.results.length} results, left out ${fewer.search?.asked.dropped} ${fewer.message}`);
+    const learnt = refused;
+    await app(`window.api.startPrice("securable", ${JSON.stringify(ring({ ...mine, life: 90, res: 85, light: 27, int: 26 }))})`);
+    const learned = await done();
+    check("and doesn't try that much again", learned.status === "done" && learned.results.length > 0 && refused === learnt, `${refused - learnt} more refused ${learned.message}`);
+    most = 0;
+    await app(`window.api.startPrice("securable", ${JSON.stringify(ring({ ...mine, life: 80, res: 75, light: 24, int: 23 }))})`);
+    const none = await done();
+    check("nothing is accepted: stops soon and says what to do", none.status === "error" && /fewer must-haves/.test(none.message) && refused - learnt <= 3, `${refused - learnt} refused: ${none.message}`);
+    most = Infinity;
+
     const sent = seen.length;
     await app(`window.api.startPrice("securable", "Item Class: Skill Gems\\nRarity: Gem\\nLeap Slam")`);
     const gem = await done();
@@ -485,9 +537,8 @@ try {
     // The last one named: prices go on from the one before it (24).
     gone = "9-49";
     await app(`{const c=document.getElementById("up-check"); c.value="100"; c.dispatchEvent(new Event("change")); document.getElementById("up-price").value="60"; document.getElementById("up-go").click()}`);
-    await until(() => app(`(async()=>{const s=await window.api.upgradeState(); return s.waitUntil && s.results.length >= 19})()`), "waiting for the site");
-    await sleep(100);
-    check("the wait says what it's for", /of 100 listings checked\. Next request to the trade site in \d+ s/.test(await app(`document.getElementById("up-status").textContent`)), await app(`document.getElementById("up-status").textContent`));
+    const wait = await until(() => app(`(/of 100 listings checked\\. Next request to the trade site in \\d+ s/.exec(document.getElementById("up-status").textContent) ?? [])[0]`), "waiting for the site");
+    check("the wait says what it's for", !!wait, wait);
     const far = await until(() => app(`(async()=>{const s=await window.api.upgradeState(); return s.status!=="running" && s})()`), "100 listings", 200_000);
     await sleep(300);
     await shot("hundred.png");
@@ -498,8 +549,10 @@ try {
     const paid = far.results.map((r) => r.price.amount);
     check("every part of the price range is checked", [[1, 25], [33, 41], [42, 50], [51, 60]].every(([a, b]) => paid.filter((p) => p >= a && p <= b).length >= 10), [...paid].sort((a, b) => a - b).join(" "));
     check("at least 100 checked, none asked for twice, also not one that's gone", ids.length >= 99 && far.results.length >= 98 && new Set(ids).size === ids.length && new Set(far.results.map((r) => r.id)).size === far.results.length, `${far.results.length} rated, ${ids.length} asked for`);
-    check("every search is followed by some of its listings", paged.every((r, i) => !i || r.kind !== "search" || paged[i - 1].kind === "fetch"), paged.map((r) => r.kind[0]).join(""));
-    check("still one request per 5 seconds", paged.slice(4).every((r, i) => r.at - paged[i + 3].at >= 4900) && over === 0, paged.slice(1).map((r, i) => ((r.at - paged[i].at) / 1000).toFixed(1)).join(" "));
+    const from9 = (r) => r.url.split("/fetch/")[1].split("query=")[1].split("&")[0];
+    check("every search is followed by some of its listings", new Set(paged.filter((r) => r.kind === "fetch").map(from9)).size === pages.length, paged.map((r) => r.kind[0]).join(""));
+    const took = (paged.at(-1).at - paged[0].at) / 1000;
+    check("only waits when a limit is near", took < 30 && over === 0 && together <= 3, `${took.toFixed(1)} s for ${paged.length} requests, gaps ${paged.slice(1).map((r, i) => ((r.at - paged[i].at) / 1000).toFixed(1)).join(" ")}`);
     check("offers what's left", /^Check \d+ more/.test(await app(`document.getElementById("up-more").textContent`)) && !(await app(`document.getElementById("up-more").hidden`)), await app(`document.getElementById("up-more").textContent`));
     await app(`document.getElementById("up-more").click()`);
     const filled = await until(() => app(`(async()=>{const s=await window.api.upgradeState(); return s.status!=="running" && s})()`), "the rest", 100_000);
@@ -546,7 +599,33 @@ try {
     check("never over the limits", over === 0);
   }
 
+  // Another import, as PoB2 writes it. Picked skills belong to one character.
+  async function swapTest() {
+    const saved = () => app("window.api.getSettings()");
+    const ticked = () => app(`document.querySelectorAll("#skills input:checked").length`);
+    const named = (name, level) => { const j = JSON.parse(character()); const c = j.character ?? j; c.name = name; c.level = level; return JSON.stringify(j); };
+    const load = async (name, level) => {
+      const since = await app("window.api.getState().then((s) => s.characterLoadedAt)");
+      writeFileSync(characterFile, named(name, level));
+      await until(() => app(`window.api.getState().then((s) => s.characterLoadedAt > ${since} && s.character.name === "${name}")`), "import of " + name);
+      await sleep(300);
+    };
+    await load("SwapOne", 90);
+    await app(`document.querySelector("#skills input").click()`);
+    await until(async () => (await ticked()) === 1, "skill picked");
+    const [pick] = (await saved()).selectedSkills;
+    await load("SwapOne", 91);
+    check("the same character again keeps its picked skills", (await saved()).selectedSkills.join() === pick && (await ticked()) === 1, pick);
+    await load("SwapTwo", 90);
+    check("another character starts without picked skills", (await saved()).selectedSkills.length === 0 && (await ticked()) === 0);
+    await app(`document.querySelectorAll("#skills input")[1].click()`);
+    await until(async () => (await ticked()) === 1, "other skill picked");
+    check("picking one doesn't bring the old ones back", (await saved()).selectedSkills.length === 1 && (await saved()).selectedSkills[0] !== pick, (await saved()).selectedSkills.join());
+  }
+
   async function sceptreTest() {
+    const old = await app("window.api.getSettings()");
+    check("picks the character doesn't have are dropped", old.selectedSkills.length === 0 && !!old.skillsFor);
     const pick = (id, value) => app(`{const s=document.getElementById("${id}"); s.value=${JSON.stringify(value)}; s.dispatchEvent(new Event("change")); s.value}`);
     const text = (id) => app(`document.getElementById("${id}").selectedOptions[0]?.text`);
     const query = () => seen.filter((r) => r.kind === "search").at(-1).body.query;
@@ -617,6 +696,7 @@ try {
     s = await first20();
     check("any: no rarity in the search", !rarityOf() && !query().name && query().stats.length > 0);
     check("never over the limits", over === 0);
+    await swapTest();
   }
 
   async function defenceTest() {
@@ -674,9 +754,7 @@ try {
     check("effective HP is judged with resistances evened out", s.results.some((r) => r.ehp.after > r.ehp.now + 1) && /evened out/.test(await app(`document.getElementById("up-results").textContent`)), swapped ? JSON.stringify(swapped.ehp) : "");
 
     await pick("up-resists", "ignore");
-    refuse = true;
     s = await first20();
-    check("too complex: tries once more with fewer filters", s.status === "done" && s.results.length === 20 && bodies().length === 5 && bodies()[4].find((g) => g.type === "count").filters.length <= 4);
     await pick("up-slot", slots.find((x) => x.type === "Gloves").slot);
     await pick("up-slot", slots.find((x) => x.type === "Belt").slot);
     check("the choice is remembered per item type", (await goals()) === "defence ignore" && (await app(`document.getElementById("up-attributes").value`)) === "need");
@@ -732,6 +810,35 @@ try {
     await pick("up-slot", slots.find((x) => x.type === "Belt").slot);
     check("a belt has no armour type", await app(`document.getElementById("up-defences").hidden`));
 
+    // Which types an affix is on, and totals.
+    const typed = async (words) => { await app(`{const a=document.getElementById("up-affix"); a.value=${JSON.stringify(words)}; a.dispatchEvent(new Event("input"))}`); return app(`[...document.querySelectorAll("#up-suggest > *")].map((x) => x.textContent)`); };
+    const headgear = slots.find((x) => x.type === "Helmet"), necklace = slots.find((x) => x.type === "Amulet");
+    if (headgear && necklace) {
+      await pick("up-slot", headgear.slot);
+      const nowhere = await typed("% increased maximum life");
+      check("an affix this type can't have: says what can", nowhere.length === 1 && /^Not on this item type\. "#% increased maximum Life" is found on: Amulet, Body Armour$/.test(nowhere[0]), nowhere.join("; "));
+      await shot("elsewhere.png");
+      await pick("up-slot", necklace.slot);
+      const there = await typed("%life");
+      check("% increased maximum Life is there for amulets, however it's typed", there.some((x) => /^#% increased maximum Life3 to 8/.test(x)) && there.length >= 8, there.join("; "));
+    }
+    selling = belt;
+    await pick("up-slot", slots.find((x) => x.type === "Belt").slot);
+    await pick("up-resists", "keep");
+    const cold = await typed("cold resistance");
+    check("totals come first among the must-haves", /total to Cold Resistance.*pseudo/.test(cold[0]), cold.join("; "));
+    await shot("total.png");
+    await app(`document.querySelector("#up-suggest button").click()`);
+    await app(`{const i=document.querySelector("#up-chosen input"); i.value=50; i.dispatchEvent(new Event("change"))}`);
+    const beforeTotal = seen.length;
+    await app(`document.getElementById("up-go").click()`);
+    await until(async () => seen.slice(beforeTotal).some((r) => r.kind === "search"), "search for a total", 60_000);
+    const wantsCold = seen.slice(beforeTotal).find((r) => r.kind === "search").body.query.stats[0].filters.filter((f) => f.id === "pseudo.pseudo_total_cold_resistance");
+    check("the search asks for the total, once, with at least my minimum", wantsCold.length === 1 && wantsCold[0].value.min >= 50, JSON.stringify(wantsCold));
+    await app("window.api.stopUpgrades()");
+    await until(async () => (await state()).status !== "running", "stopped");
+    await app(`document.querySelector("#up-chosen .link").click()`);
+
     // Nothing for sale: untick an affix and search again, without scoring everything anew.
     selling = belt;
     await pick("up-slot", slots.find((x) => x.type === "Belt").slot);
@@ -768,8 +875,8 @@ try {
     };
     s = await first20Refined();
     const names2 = (x) => [...x.search.asked.all, ...x.search.asked.any].map((a) => a.text);
-    check("searches without it, and keeps the resistances", s.results.length === 20 && !JSON.stringify(bodies().at(-1)).includes("458438597") && // The refusal above makes later searches ask for one total.
-      all(bodies().at(-1)).find((f) => f.id === "pseudo.pseudo_total_elemental_resistance")?.value.min === s.needs.filter((n) => /fire|cold|lightning/.test(n.id)).reduce((sum, n) => sum + n.min, 0), `without ${offId}: ${names2(s).join(", ")}`);
+    check("searches without it, and keeps the resistances", s.results.length === 20 && !JSON.stringify(bodies().at(-1)).includes("458438597") &&
+      s.needs.filter((n) => /fire|cold|lightning/.test(n.id)).every((n) => all(bodies().at(-1)).find((f) => f.id === n.id)?.value.min >= n.min), `without ${offId}: ${names2(s).join(", ")}`);
     check("the affix stays unticked", (await ticks())[off] === false && (await app(`document.querySelectorAll(".up-card").length`)) > 0);
     check("shows what was searched for", (await app(`document.getElementById("up-asked").textContent`)).includes(names2(s)[0]));
     await shot("refined.png");
@@ -781,6 +888,13 @@ try {
       check("another set can be searched, with the new price", s.choice.set === 1 && seen.filter((r) => r.kind === "search").at(-1).body.query.filters.trade_filters.filters.price.max === 7);
       await shot("second-set.png");
     }
+    // The site takes fewer filters than it used to.
+    await app(`{const p=document.getElementById("up-price"); p.value="8"; p.dispatchEvent(new Event("input"));}`);
+    const full = bodies().length;
+    refuse = true;
+    s = await first20Refined();
+    const [big, small] = bodies().slice(full);
+    check("too complex: tries again with fewer filters", !s.message.includes("complex") && s.results.length === 20 && bodies().length === full + 2 && all(small).length < all(big).length, `${all(big)?.length} -> ${all(small)?.length} ${s.message}`);
     check("never over the limits", over === 0);
   }
 } catch (err) {

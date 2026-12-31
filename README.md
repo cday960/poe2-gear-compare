@@ -51,12 +51,15 @@ Choose "Exalted Orbs' worth, any currency" to include them all.
 It uses the trade site's own search, without logging in. That isn't an official API and could
 stop working. The site names only the 50 cheapest items per search. So when it finds a lot, the app asks for better
 affixes until a shortlist is left, then checks items across your whole price range (50, 100 or 200 of
-them, set with the cog button, ten per request), not just the cheapest. The app stays under the site's rate limits, and sends no more than 30 requests in 5 minutes (your browser's count too), which is what the waiting is for: PoB needs far
-less time. It stops when the site asks it to wait.
+them, set with the cog button, ten per request), not just the cheapest. The app stays under the site's rate limits, and sends no more than 30 requests in 5 minutes (your browser's count too), which is what any waiting
+is for. It stops when the site asks it to wait.
 
 It looks at every part of your price range first. After that, most checks go to the prices where the best upgrades
 turned up, and the rest to prices nothing was seen of yet. The ranking shows up once everything is checked, or when you
 press **Stop**.
+
+Under **Must have** you can also pick a total, like total Cold Resistance: every affix that adds to it counts, so a cold affix plus a
+fire and cold one can reach your minimum together.
 
 ## Price check
 
@@ -75,7 +78,8 @@ it, and type a minimum or maximum if you like. The grey number is what the app a
 takes the place of the affix it covers.
 
 The results show how alike each one is and what's different. The price is a range
-(*d* is divine, *ex* exalted, *c* chaos; **Settings > Options** can show pictures instead). Point at it to see where it comes from:
+(*d* is divine, *ex* exalted, *c* chaos; **Settings > Options** can show pictures instead). Below 0.85 divine
+it's in exalted or chaos, whichever the listings use more. Point at it to see it in all three, and where it comes from:
 
 - It goes up to the cheapest one that's at least as good as yours. When there's none, it shows "4+", with a guess
   from how much the better ones cost.
@@ -191,6 +195,7 @@ into `vendor/`. The one thing it downloads is two small headless stubs from PoB'
 | `node ../pob-bridge/test-sceptres.mjs` | Test granted skills and bases against really equipping them |
 | `node ../pob-bridge/test-sceptre-shield.mjs` | Test that previewing gear keeps the shield next to a sceptre. Two checks fail until PoB fixes [issue 3101](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/issues/3101) |
 | `node ../tools/upgrade-test/limits.mjs` | Test the rate limiter |
+| `TEST_CHARACTER=<file>` | Before any of the tests that calculate: use this PoB2 import instead of the last one |
 | `npm run dist` | Build the exe (folder) into `release/` |
 | `node ../pob-bridge/try.mjs ../pob-bridge/test-items/helmet.txt 5` | Compare an item from the command line |
 

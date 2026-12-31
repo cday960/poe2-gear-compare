@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const imported = readFileSync(join(process.env.APPDATA, "Path of Building Community (PoE2)", "poe_api_response.json"), "utf8");
+const imported = readFileSync(process.env.TEST_CHARACTER || join(process.env.APPDATA, "Path of Building Community (PoE2)", "poe_api_response.json"), "utf8");
 
 /** An item the way the game's API sends it. granted: e.g. "Level 10 Skeletal Warrior Minion". */
 export const item = (id, base, name, mods, granted) => ({

@@ -235,18 +235,25 @@ export function initUpgrades(app: () => { settings: Settings; state: AppState })
   }
 
   function renderSuggestions(): void {
-    const words = affix.value.toLowerCase().split(/\s+/).filter(Boolean);
-    const matches = words.length ? affixes().filter((a) => words.every((w) => a.text.toLowerCase().includes(w))).slice(0, 8) : [];
+    // "%life", "+5% life" and "life" are all the same.
+    const words = affix.value.toLowerCase().split(/[\s\d#%+.]+/).filter(Boolean);
+    const fits = (a: UpgradeAffix) => words.every((w) => a.text.toLowerCase().includes(w));
+    const matches = words.length ? affixes().filter(fits) : [];
     suggest.hidden = !words.length;
     suggest.replaceChildren(
       ...matches.map((a) => {
         const b = el("button", "", a.text);
-        b.append(el("span", "muted", `${a.min} to ${a.max}`));
+        b.append(el("span", "muted", a.total ? `pseudo, up to ${a.max}` : `${a.min} to ${a.max}`));
+        if (a.total) b.title = "Everything on the item that adds to this, from any affix";
         b.addEventListener("click", () => add(a));
         return b;
       }),
     );
-    if (!matches.length) suggest.append(el("span", "muted", "No affix like that on this item type"));
+    if (matches.length || !words.length) return;
+    // The shortest is the closest: "#% increased maximum Life", not the one for minions.
+    const closest = Object.values(options?.affixes ?? {}).flat().filter(fits).sort((a, b) => a.text.length - b.text.length)[0];
+    const others = Object.entries(options?.types ?? {}).filter(([, t]) => options?.affixes[t.category]?.some((a) => a.id === closest?.id)).map(([name]) => name).sort();
+    suggest.append(el("span", "muted", closest ? `Not on this item type. "${closest.text}" is found on: ${others.join(", ")}` : "No affix like that"));
   }
   affix.addEventListener("input", renderSuggestions);
   affix.addEventListener("keydown", (e) => {
@@ -339,6 +346,7 @@ export function initUpgrades(app: () => { settings: Settings; state: AppState })
           line.append(tick, name);
           if (a.required) line.append(el("small", "muted", "must have"));
           else if (a.special) line.append(el("small", "warn", "Breach items only, rarely for sale"));
+          else if (a.rare) line.append(el("small", "warn", "Desecrated or corrupted items only"));
           list.append(line);
         }
         row.append(list);
@@ -501,7 +509,7 @@ export function initUpgrades(app: () => { settings: Settings; state: AppState })
     else if (!search.total) {
       const searched = result.sets[result.choice?.set ?? 0]?.affixes.filter((a, i) => !a.required && !result.choice?.off.includes(i)) ?? [];
       const rare = searched.find((a) => a.special);
-      const untick = rare ? `Untick “${rare.name}” above: it's rarely for sale. Or try` : searched.length ? "Untick an affix above, or try" : "Try";
+      const untick = rare ? `Untick “${rare.name}” above: it's rarely for sale. Or try` : searched.length > 1 ? "Untick an affix above, or try" : "Try";
       cards.push(el("p", "muted", `${untick} a higher max price, fewer must-have affixes, any ${defences.value ? "armour type" : "base"}, or another resistance option.`));
     }
     if (!better.length && looked) {

@@ -99,6 +99,8 @@ export interface Settings {
   settingsHotkey: Hotkey;
   /** Skill labels to show DPS for. Empty = pick the top skills automatically. */
   selectedSkills: string[];
+  /** The character those were picked for. */
+  skillsFor?: string;
   weaponSets: WeaponSetMode;
   /** Path to the file PoB2 writes after each character import. */
   pobCachePath: string;
@@ -208,6 +210,8 @@ export interface UpgradeAffix {
   text: string;
   min: number;
   max: number;
+  /** One of the site's pseudo totals: everything on the item that adds to it. */
+  total?: boolean;
 }
 
 export interface UpgradeOptions {
@@ -255,6 +259,8 @@ export interface UpgradeSetAffix {
   required: boolean;
   /** Only on items from the Genesis Tree (Breach), so rarely for sale. */
   special?: boolean;
+  /** Only from desecration or corruption. */
+  rare?: boolean;
 }
 
 /** One of the sets, and which of its affixes not to search for. Counted from 0. */
@@ -291,6 +297,8 @@ export interface UpgradeFocus {
   score: number;
   core: Array<{ id: string; text: string; min: number }>;
   any: Array<{ id: string; text: string; min: number }>;
+  /** any is a single affix, with an id for each source it can come from. */
+  sources?: boolean;
 }
 
 export interface UpgradePlan {
@@ -478,6 +486,8 @@ export interface PriceAsked {
   any: Array<{ key: string; text: string; min?: number; max?: number }>;
   /** How many of any. */
   least: number;
+  /** Affixes left out because the site found the search too complex. */
+  dropped: string[];
 }
 
 /** Next to the item being priced, going by the affixes that count. */
@@ -540,4 +550,6 @@ export interface PriceState {
   /** Without the unusually cheap ones, and with them. */
   estimate?: PriceEstimate;
   estimateAll?: PriceEstimate;
+  /** What one of each currency comes to in the estimate's currency. */
+  worths?: Record<string, number>;
 }

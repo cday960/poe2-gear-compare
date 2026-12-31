@@ -14,7 +14,7 @@ setPriority(constants.priority.PRIORITY_BELOW_NORMAL);
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const bridge = resolve(process.argv[2] ?? join(root, "pob-bridge", "bridge.lua"));
-const imported = readFileSync(join(process.env.APPDATA, "Path of Building Community (PoE2)", "poe_api_response.json"), "utf8");
+const imported = readFileSync(process.env.TEST_CHARACTER || join(process.env.APPDATA, "Path of Building Community (PoE2)", "poe_api_response.json"), "utf8");
 
 const item = (id, base, name, mods) => ({
   id: `test-${id}-${name}`, inventoryId: id, name, typeLine: base, baseType: base, rarity: "Rare", frameType: 2,

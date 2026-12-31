@@ -1,7 +1,7 @@
 // Checks how the price check reads items (pricing.lua) and what it would search for. No network access.
 //   node pob-bridge/test-pricing.mjs
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { constants, setPriority, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -40,6 +40,7 @@ const gear = {
   andvarius: { kind: "Rings", rarity: "Unique", name: "Andvarius", base: "Gold Ring", implicits: ["12% increased Rarity of Items found"], mods: ["66% increased Rarity of Items found", "+10 to Dexterity", "-20% to all Elemental Resistances"] },
   jewel: { kind: "Jewels", name: "Viper Solace", base: "Emerald", mods: ["6% increased Accuracy Rating", "10% increased Evasion Rating"] },
   targe: { kind: "Shields", name: "Corpse Guard", base: "Baroque Targe", mods: ["25% increased Block chance", "+104 to maximum Life"] },
+  mitts: { kind: "Gloves", name: "Test Mitts", base: "Vaal Mitts", mods: ["Adds 1 to 56 Lightning damage to Attacks", "Gain 36 Mana per enemy killed", "Adds 12 to 19 Physical Damage to Attacks", "7% increased Attack Speed", "+150 to Armour", "60% increased Armour", "+30% to Fire Resistance"] },
   normal: { kind: "Two Hand Swords", rarity: "Normal", base: "Lithe Blade", mods: [] },
 };
 const copied = (g) => [`Item Class: ${g.kind}`, `Rarity: ${g.rarity ?? "Rare"}`, g.name, g.base, "--------", "Item Level: 81", ...(g.implicits ? ["--------", ...g.implicits.map((m) => `${m} (implicit)`)] : []), ...(g.mods.length ? ["--------", ...g.mods] : [])].filter(Boolean).join("\n");
@@ -81,7 +82,13 @@ try {
   const sword = searches("sword");
   check("weapon: total damage is a filter of its own", sword[0].filters.equipment_filters.filters.pdps.min > 500 && sword[0].type === "Lithe Blade" && !sword[1].type && sword[1].filters.type_filters.filters.category.option === "weapon.twosword", JSON.stringify(sword[0].filters));
   const boots = searches("boots");
-  check("armour: only the same kind", JSON.stringify(boots[1].filters.req_filters.filters) === JSON.stringify({ str: { max: 1 }, dex: { max: 1 }, int: { min: 1 } }));
+  check("armour: only the same kind, or enough of its defence", boots.slice(1).every((q) => (q.filters.equipment_filters ? q.filters.equipment_filters.filters.es && !q.filters.req_filters : JSON.stringify(q.filters.req_filters.filters) === JSON.stringify({ str: { max: 1 }, dex: { max: 1 }, int: { min: 1 } }))));
+  // The gloves the site refused: Armour already says what kind they are.
+  const mitts = (rung, lean) => { const w = defaultWishes(items.mitts); return buildPriceSearch(items.mitts, w, ladder(items.mitts, w)[rung], "securable", lean); };
+  const size = (s) => s.body.query.stats.flatMap((g) => g.filters).length + Object.values(s.body.query.filters).flatMap((f) => Object.keys(f.filters)).length;
+  check("a minimum for Armour leaves out the attribute requirements", mitts(1).body.query.filters.equipment_filters?.filters.ar && !mitts(1).body.query.filters.req_filters, JSON.stringify(mitts(1).body.query.filters));
+  const leaner = [0, 1, 2, 3].map((lean) => mitts(1, lean));
+  check("too complex: every try is as small or smaller, and says what's left out", leaner.every((s, i) => !i || size(s) <= size(leaner[i - 1])) && !leaner[0].asked.dropped.length && leaner[3].asked.all.length === 2 && leaner[3].asked.dropped.length === defaultWishes(items.mitts).filter((x) => x.use === "nice").length - 2, leaner.map(size).join(" "));
   const demands = (q) => q.stats.reduce((n, g) => n + (g.type === "and" ? g.filters.length : g.value.min), 0) + Object.keys(q.filters.equipment_filters?.filters ?? {}).length;
   check("every step asks for as much or less than the one before", Object.keys(gear).every((name) => searches(name).every((q, i, all) => !i || demands(q) <= demands(all[i - 1]))), boots.map(demands).join(" "));
   check("no step asks for more of a group than it has", Object.keys(gear).every((name) => searches(name).every((q) => q.stats.every((g) => g.type !== "count" || (g.value.min >= 1 && g.value.min <= g.filters.length)))));
@@ -111,6 +118,8 @@ try {
   const must = [...defaultWishes(gold), { key: more.key, use: "must" }];
   const asked = ladder(withMore, must).slice(1).map((r) => buildPriceSearch(withMore, must, r, "securable").body.query);
   check("and isn't tied to a base", asked.length > 0 && asked.every((q) => !q.type && q.stats.some((g) => g.type === "count" && g.value.min === 1 && g.filters.length === more.ids.length && g.filters.every((f) => f.value.min === 16.2))), JSON.stringify(asked[0].stats.at(-1)));
+  const least = buildPriceSearch(withMore, must, ladder(withMore, must)[1], "securable", 2).body.query.stats.find((g) => g.type === "count" && g.value.min === 1);
+  check("too complex: any source becomes the usual one and the item's own", ["explicit", "implicit"].every((k) => least.filters.some((f) => f.id === `${k}.stat_3917489142`)) && least.filters.length === 2, JSON.stringify(least));
   const other = { kind: "Amulets", name: "Doom Charm", base: "Jade Amulet", implicits: ["+12 to Dexterity"], mods: ["18% increased Rarity of Items found", "+29 to Strength", "+89 to maximum Mana"] };
   const jade = lists((await call("priceListings", { listings: [listed(other)] })).results[0]);
   const counted = [...gold.traits.filter((t) => !t.implicit), more], rest = gold.traits.filter((t) => t.implicit);
@@ -120,6 +129,26 @@ try {
   const got = Object.fromEntries(["total_life", "total_strength", "total_attributes", "total_all_attributes", "total_fire_resistance", "total_elemental_resistance", "total_all_elemental_resistances", "total_resistance", "total_chaos_resistance", "count_resistances"].map((n) => [n, total(sums, n)]));
   check("pseudo totals add up", JSON.stringify(got) === JSON.stringify({ total_life: 90, total_strength: 25, total_attributes: 35, total_all_attributes: 5, total_fire_resistance: 40, total_elemental_resistance: 60, total_all_elemental_resistances: 10, total_resistance: 76, total_chaos_resistance: 16, count_resistances: 4 }), JSON.stringify(got));
   check("every total has a stat on the site", stats.filter((s) => s.kind === "pseudo").length > 20 && sums.parts.flatMap((p) => p.ids).filter((x) => x.startsWith("pseudo.")).every((x) => stats.some((s) => s.ids.includes(x))));
+
+  // One of every type PoB knows, as the game copies it.
+  const bases = join(root, "vendor", "pob2", "Data", "Bases");
+  const types = new Map();
+  for (const file of readdirSync(bases)) for (const [, id, body] of readFileSync(join(bases, file), "utf8").matchAll(/^itemBases\["([^"]+)"\] = \{\r?\n([\s\S]*?)^\}/gm)) {
+    const base = /^\s*name = "([^"]+)"/m.exec(body)?.[1] ?? id;
+    const type = /^\s*type = "([^"]+)"/m.exec(body)?.[1];
+    if (type && !types.has(type)) types.set(type, base);
+  }
+  const NOT_PRICED = ["Flask", "Charm", "Transcendent Limb", "Prospero's Coin"];
+  const categories = {}, wrong = [];
+  for (const [type, base] of types) {
+    const r = await call("priceItem", { itemText: copied({ kind: type, name: "Doom Test", base, mods: ["+20 to Strength"] }) });
+    categories[type] = r.ok ? r.query : r.error;
+    if (r.ok === NOT_PRICED.includes(type) || (r.ok && !/^(weapon|armour|accessory|jewel)/.test(r.query))) wrong.push(`${type}: ${categories[type]}`);
+  }
+  check("every type of gear can be price checked", types.size > 30 && !wrong.length, wrong.join("; ") || JSON.stringify(categories));
+  const sceptre = lists(await call("priceItem", { itemText: ["Item Class: Sceptres", "Rarity: Rare", "Doom Song", "Rattling Sceptre", "--------", "Spirit: 100", "--------", "Item Level: 80", "--------", "Grants Skill: Level 18 Skeletal Warrior Minion", "--------", "Allies in your Presence deal 60% increased Damage", "+20 to Strength", "50% increased Spirit", "+90 to maximum Mana"].join("\n") }));
+  const song = sceptre.ok ? ladder(sceptre, defaultWishes(sceptre)).map((r) => buildPriceSearch(sceptre, defaultWishes(sceptre), r, "securable").body.query) : [];
+  check("a sceptre: its affixes and skill, in the sceptre category", song.length > 1 && song.every((q) => q.filters.type_filters.filters.category.option === "weapon.sceptre") && sceptre.traits.some((t) => t.key === "skill"), sceptre.error ?? sceptre.traits.map((t) => `${t.value} ${t.text} (${t.weight.toFixed(1)})`).join(", "));
 
   // A unique's affixes are always the same: only the rolls count.
   const RARITY = "stat_3917489142";
@@ -148,6 +177,16 @@ try {
   check("exchange rates, also without a direct market", Math.abs(rates.get("exalted") - 0.005) < 1e-9 && Math.abs(rates.get("chaos") - 0.05) < 1e-9, JSON.stringify([...rates]));
   const few = [{ id: "a", similarity: 0.9, relation: "same", quality: 1 }];
   check("no price from a single listing", estimate(few, new Map([["a", 5]]), "divine") === undefined);
+  const { fitting } = await load("money", "shared");
+  const worths = { divine: 1, exalted: 0.01, chaos: 0.05 };
+  const shown = (amount, currency, listed = [], known = worths) => { const m = fitting({ amount, currency }, known, listed); return `${Math.round(m.amount * 100) / 100} ${m.currency}`; };
+  const cases = [
+    [shown(0.85, "divine"), "0.85 divine"], [shown(0.84, "divine", ["chaos"]), "16.8 chaos"], [shown(0.84, "divine", ["chaos", "exalted", "exalted"]), "84 exalted"],
+    [shown(90, "exalted"), "0.9 divine"], [shown(17, "chaos"), "0.85 divine"], [shown(3, "exalted", ["chaos"]), "3 exalted"], [shown(6, "chaos", ["exalted", "exalted", "chaos"]), "30 exalted"],
+    [shown(2, "mirror", [], { ...worths, mirror: 900 }), "2 mirror"], [shown(0.3, "divine", ["chaos"], { divine: 1 }), "0.3 divine"], [shown(5, "exalted", [], { exalted: 1 }), "5 exalted"],
+  ];
+  const misfits = cases.filter(([got, want]) => got !== want);
+  check("prices from 0.85 divine are in divine, others in what listings use", !misfits.length, JSON.stringify(misfits));
 } finally {
   clearTimeout(watchdog);
   child.kill();

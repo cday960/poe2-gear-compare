@@ -72,7 +72,8 @@ button.link { background: none; border: none; padding: 0; color: var(--accent); 
 .up-form select, .up-form input[type="text"] { width: 100%; }
 .up-form .up-tight select { width: auto; }
 .up-tight { margin-top: 0; }
-.up-suggest { border: 1px solid var(--border); border-radius: 4px; margin-top: 2px; padding: 2px; background: #0f0d0b; }
+.up-suggest { border: 1px solid var(--border); border-radius: 4px; margin-top: 2px; padding: 2px; background: #0f0d0b; max-height: 236px; overflow-y: auto; }
+.up-suggest > span { display: block; padding: 4px 8px; }
 .up-suggest[hidden] { display: none; }
 .up-suggest button { display: flex; justify-content: space-between; gap: 10px; width: 100%; text-align: left; background: none; border: none; }
 .up-suggest button:hover, .up-suggest button:focus { background: #2a241d; }
@@ -116,6 +117,7 @@ button.link { background: none; border: none; padding: 0; color: var(--accent); 
 .tip { display: none; position: absolute; top: 100%; left: 0; z-index: 4; width: max-content; max-width: min(400px, 80vw); padding: 8px 10px; background: #0f0d0b; border: 1px solid #6b5326; border-radius: 4px; box-shadow: 0 4px 14px #000a; color: var(--text); font-size: 12px; }
 .tip-host:hover > .tip:not(:empty), .tip-host:focus-visible > .tip:not(:empty) { display: block; }
 .tip-row { display: flex; justify-content: space-between; align-items: center; gap: 18px; }
+.pc-rates { margin-bottom: 7px; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
 .hk-set { min-width: 150px; min-height: 30px; text-align: left; }
 .hk-set.on { border-color: var(--accent); color: var(--accent); }
 kbd { display: inline-block; margin-right: 4px; padding: 0 6px; background: #0f0d0b; border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px; color: var(--text); font: inherit; font-size: 12px; }

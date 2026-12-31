@@ -36,8 +36,6 @@ const FIRST_RULES: Rule[] = [
 const SHARE = 0.7;
 /** Extra time on every window, for clock differences and requests in transit. */
 const MARGIN_MS = 1500;
-/** Never faster than this, whatever the rules say. */
-const MIN_GAP_MS = 2000;
 const DEFAULT_BLOCK_S = 300;
 /**
  * The site also turns an address away for 10 minutes without naming a limit. Seen after about 36
@@ -77,9 +75,6 @@ export class RateLimiter {
     const policy = this.policy(kind);
     const hits = this.state.hits[policy] ?? [];
     let until = this.state.blockedUntil;
-    // One gap for all kinds together.
-    const latest = Math.max(0, ...Object.values(this.state.hits).flat());
-    if (latest) until = Math.max(until, latest + MIN_GAP_MS);
     for (const rule of this.rulesFor(policy)) {
       const window = rule.period * 1000 + MARGIN_MS;
       const allowed = Math.max(1, Math.floor(rule.max * SHARE));

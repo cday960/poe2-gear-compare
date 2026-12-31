@@ -1,13 +1,11 @@
 // The upgrade finder: plan affix combinations with PoB, search for them, rate every listing.
 import { EventEmitter } from "node:events";
 import type { UpgradeAsked, UpgradeChoice, UpgradeFocus, UpgradeMarket, UpgradePlan, UpgradeRequest, UpgradeResult, UpgradeSet, UpgradeState } from "../../shared/types";
-import { FETCH_SIZE, TradeError, type TradeClient } from "./client";
+import { all, FETCH_SIZE, TradeError, type TradeClient } from "./client";
 import { buildSearch, itemSearchId, levels, pricedFrom, type Strictness } from "./query";
 
 /** Listings asked for right away. */
 const FIRST = 20;
-/** After those, one request per this long. A burst got us locked out by a limit the site doesn't list. */
-export const PACE_MS = 5000;
 /** The site names this many at most (seen in real runs). */
 const PAGE = 50;
 /** It names the cheapest first. With more than this for sale, better affixes are asked for. */
@@ -93,15 +91,6 @@ function pickListings(ids: string[], size: number): string[] {
   return [...cheapest, ...spread(ids.slice(cheapest.length), size - cheapest.length)];
 }
 
-/** Waits, or returns early when stopped (the next request then throws). */
-export const pause = (ms: number, signal: AbortSignal) =>
-  new Promise<void>((resolve) => {
-    if (signal.aborted) return resolve();
-    const done = () => { clearTimeout(timer); signal.removeEventListener("abort", done); resolve(); };
-    const timer = setTimeout(done, Math.max(0, ms));
-    signal.addEventListener("abort", done);
-  });
-
 /** A search. Kept for a while, like the listings, so nothing is requested twice. */
 interface Found {
   at: number;
@@ -153,6 +142,8 @@ interface Run {
   splits: number;
   /** Ids requested. Some can be gone by then. */
   asked: Set<string>;
+  /** Those, and the ones on their way. */
+  claimed: Set<string>;
   listings: any[];
   /** How many to look at. */
   check: number;
@@ -217,13 +208,10 @@ export class UpgradeFinder extends EventEmitter {
   private cache = new Map<string, Found>();
   /** Listings by id, null when gone. */
   private entries = new Map<string, { at: number; entry: any }>();
-  private lastFetch = 0;
   /** The run that can be continued. */
   private last?: Run;
   /** The last finished plan, to search again with other affixes from it. */
   private planned?: { plan: UpgradePlan; req: UpgradeRequest; league: string };
-  /** The site found our searches too complex: use fewer filters from now on. */
-  private simple = false;
   state: UpgradeState = { status: "idle", message: "", sets: [], results: [] };
 
   private bridge: FinderBridge;
@@ -253,7 +241,8 @@ export class UpgradeFinder extends EventEmitter {
         return this.searchFor(plan, req, league, signal);
       }
       if (!plan.sets.length && /^armour\.(shield|buckler)$/.test(plan.query)) throw new Error("Path of Building has no list of shield affixes, so shields can only be searched as one certain unique.");
-      if (!plan.sets.length) throw new Error(`No affix on this item type improves your ${{ damage: "damage", defence: "effective HP", both: "damage or effective HP" }[req.goal]}.`);
+      if (!plan.sets.length) throw new Error(req.goal === "defence" ? "No affix on this item type improves your effective HP."
+        : `No affix on this item type improves the damage of ${plan.skills.join(", ") || "your skills"}${req.goal === "both" ? " or your effective HP" : ""}. You can pick other skills in Settings.`);
       this.set({ skills: plan.skills, current: plan.current, wanted: plan.wanted, goal: req.goal, resists: req.resists, attributes: req.attributes, needs: plan.needs, weights: plan.weights.slice(0, 8).map((w) => ({ text: w.text, gain: w.gain })),
         sets: plan.sets.map((s) => ({ affixes: list(s.affixes), predicted: s.score })), choice: { set: 0, off: [] }, market: { maxPrice: req.maxPrice, currency: req.currency, listing: req.listing, check: req.check } });
       this.planned = { plan, req, league };
@@ -276,16 +265,8 @@ export class UpgradeFinder extends EventEmitter {
   }
 
   private async searchFor(plan: UpgradePlan, req: UpgradeRequest, league: string, signal: AbortSignal): Promise<void> {
-    const search = async (strictness: Strictness): Promise<Found> => {
-      try {
-        return await this.search(buildSearch(plan, req, strictness, this.simple), league, signal);
-      } catch (err) {
-        if (this.simple || !(err instanceof TradeError) || err.code !== "rejected" || !/complex/i.test(err.message)) throw err;
-        this.log("upgrades: too complex, using fewer filters");
-        this.simple = true;
-        return search(strictness);
-      }
-    };
+    const search = (strictness: Strictness): Promise<Found> =>
+      this.client.complexity.first([0, 1, 2].map((lean) => buildSearch(plan, req, strictness, lean)), (body) => this.search(body, league, signal));
     const steps = levels(plan);
     let main = await search(steps[0]);
     let best: Found | undefined;
@@ -307,7 +288,7 @@ export class UpgradeFinder extends EventEmitter {
       req: { slot: req.slot, goal: req.goal, resists: req.resists, attributes: req.attributes, defences: plan.defences }, keys: plan.keys, league,
       total: total || main.total, main, best, affixes: askedFor(main.body, plan),
       pages: [...(best ? [pageOf(best, best)] : []), pageOf(main, main)], spread: false, turns: 0, splits: 0,
-      asked: new Set(), listings: [], check: Math.max(PAGE, req.check || 0),
+      asked: new Set(), claimed: new Set(), listings: [], check: Math.max(PAGE, req.check || 0),
     };
     await this.look(signal);
   }
@@ -361,13 +342,11 @@ export class UpgradeFinder extends EventEmitter {
     this.set({ message, waitUntil: ms > 1500 ? Date.now() + ms : undefined });
 
   /** The same search again within 10 minutes costs no requests. */
-  private async search(body: unknown, league: string, signal: AbortSignal, paced = false): Promise<Found> {
+  private async search(body: unknown, league: string, signal: AbortSignal, message = "Searching…"): Promise<Found> {
     const key = JSON.stringify([league, body]);
     const hit = this.cache.get(key);
     if (hit && Date.now() - hit.at < CACHE_MS) return hit;
-    if (paced) await this.pace(signal);
-    const reply = await this.client.search(league, body, signal, this.waiting("Searching…"));
-    if (paced) this.lastFetch = Date.now();
+    const reply = await this.client.search(league, body, signal, this.waiting(message));
     this.log("upgrades: search total", reply.total, "named", reply.result.length, JSON.stringify(body));
     const found: Found = { at: Date.now(), body, id: reply.id, total: reply.total, named: reply.result };
     this.cache.set(key, found);
@@ -380,7 +359,7 @@ export class UpgradeFinder extends EventEmitter {
   }
 
   private left(page: Page): string[] {
-    return page.found?.named.filter((id) => !this.last!.asked.has(id)) ?? [];
+    return page.found?.named.filter((id) => !this.last!.claimed.has(id)) ?? [];
   }
 
   /**
@@ -388,18 +367,21 @@ export class UpgradeFinder extends EventEmitter {
    * from every part of the price range. Of what's left, two in three go to the part with the best listings
    * so far. The third goes where nothing was seen yet: a lucky first ten shouldn't hide what's elsewhere.
    * As long as nothing beats the current item, all of it does.
-   * Rated after every request, so stopping halfway loses nothing.
+   * Rated after every request, so stopping halfway loses nothing. Requests go out together as long as the
+   * ratings don't decide which come next.
    */
   private async look(signal: AbortSignal): Promise<void> {
     const run = this.last!;
     this.showSearch();
-    while (run.asked.size < run.check) {
+    while (run.claimed.size < run.check) {
       if (signal.aborted) throw new TradeError("stopped", "Stopped.");
-      const start = run.pages.find((p) => p.found && this.left(p).length && (p.whole === run.best || p.asked < FIRST));
-      if (start && !run.spread) {
-        const left = this.left(start);
-        await this.fetch(start, start.whole === run.best || !start.asked ? left.slice(0, FETCH_SIZE) : spread(left, FETCH_SIZE), signal);
-        continue;
+      if (!run.spread) {
+        const first: Array<Promise<void>> = [];
+        for (let page; (page = run.pages.find((p) => p.found && this.left(p).length && (p.whole === run.best || p.asked < FIRST))); ) {
+          const left = this.left(page);
+          first.push(this.fetch(page, page.whole === run.best || !page.asked ? left.slice(0, FETCH_SIZE) : spread(left, FETCH_SIZE), signal));
+        }
+        await all(first);
       }
       if (!run.spread) {
         run.spread = true;
@@ -411,9 +393,20 @@ export class UpgradeFinder extends EventEmitter {
         continue;
       }
       // A part that was just searched for gets its first listings before the next search.
-      const unopened = run.pages.find((p) => !p.found);
-      if (unopened && !run.pages.some((p) => p.found && !p.asked && this.left(p).length)) {
-        await this.open(unopened, unopened.from!, signal);
+      const unopened = run.pages.filter((p) => !p.found);
+      if (unopened.length && !run.pages.some((p) => p.found && !p.asked && this.left(p).length)) {
+        await all(unopened.slice(0, Math.ceil((run.check - run.claimed.size) / FETCH_SIZE)).map(async (page) => {
+          await this.open(page, page.from!, signal);
+          await this.fetch(page, pickListings(this.left(page), FETCH_SIZE), signal);
+        }));
+        continue;
+      }
+      // All of what's left fits: nothing to choose.
+      const rest = run.pages.every((p) => p.end) ? run.pages.filter((p) => this.left(p).length) : [];
+      if (rest.length && new Set(rest.flatMap((p) => this.left(p))).size <= run.check - run.claimed.size) {
+        const last: Array<Promise<void>> = [];
+        for (const page of rest) while (this.left(page).length) last.push(this.fetch(page, this.left(page).slice(0, FETCH_SIZE), signal));
+        await all(last);
         continue;
       }
       const open = run.pages.filter((p) => this.left(p).length).sort((a, b) => a.asked - b.asked)[0];
@@ -484,17 +477,23 @@ export class UpgradeFinder extends EventEmitter {
   }
 
   private async fetch(page: Page, ids: string[], signal: AbortSignal): Promise<void> {
+    if (!ids.length) return;
     const run = this.last!;
-    const missing = ids.filter((id) => !this.entries.has(id));
-    if (missing.length) {
-      if (run.asked.size >= FIRST) await this.pace(signal);
-      this.lastFetch = Date.now();
-      const listings = await this.client.listings(missing, page.found!.id, signal, this.waiting("Loading listings…"));
-      this.lastFetch = Date.now();
-      for (const id of missing) this.entries.set(id, { at: Date.now(), entry: listings.find((l) => String(l.id) === id) ?? null });
+    // Right away, so that others on their way at the same time leave them alone.
+    for (const id of ids) run.claimed.add(id);
+    page.asked += ids.length;
+    try {
+      const missing = ids.filter((id) => !this.entries.has(id));
+      if (missing.length) {
+        const listings = await this.client.listings(missing, page.found!.id, signal, this.waiting(this.progress()));
+        for (const id of missing) this.entries.set(id, { at: Date.now(), entry: listings.find((l) => String(l.id) === id) ?? null });
+      }
+    } catch (err) {
+      for (const id of ids) run.claimed.delete(id);
+      page.asked -= ids.length;
+      throw err;
     }
     for (const id of ids) run.asked.add(id);
-    page.asked += ids.length;
     const listings = ids.map((id) => this.entries.get(id)?.entry).filter(Boolean);
     run.listings.push(...listings);
     if (listings.length) page.scores.push(...(await this.rate(listings)));
@@ -504,19 +503,19 @@ export class UpgradeFinder extends EventEmitter {
   /** Searches for a part of the price range. */
   private async open(page: Page, from: Price, signal: AbortSignal): Promise<void> {
     const run = this.last!;
-    const found = await this.search(pricedFrom(page.whole.body, from.min, from.currency), run.league, signal, true);
+    // The price can be one filter too many. Then there's nothing to see from here on, but the rest still counts.
+    const found = await this.client.complexity.first([pricedFrom(page.whole.body, from.min, from.currency)], (body) => this.search(body, run.league, signal, this.progress())).catch((err): Found => {
+      if (!(err instanceof TradeError) || err.code !== "rejected") throw err;
+      return { ...page.whole, total: 0, named: [] };
+    });
     // Nothing new here means searching on from the same price again.
     page.found = found;
     page.end = found.total <= found.named.length || !this.left(page).length;
   }
 
-  /** One request per PACE_MS after the first listings, whatever kind it is. */
-  private async pace(signal: AbortSignal): Promise<void> {
+  private progress(): string {
     const { asked, main, check } = this.last!;
-    // A price check may have sent some in between.
-    const next = Math.max(this.lastFetch, this.client.lastSent) + PACE_MS;
-    this.set({ message: `${asked.size} of ${Math.min(main.total, check)} listings checked.`, waitUntil: next > Date.now() ? next : undefined });
-    await pause(next - Date.now(), signal);
+    return `${asked.size} of ${Math.min(main.total, check)} listings checked.`;
   }
 
   /** How many could still be checked. */
@@ -530,7 +529,8 @@ export class UpgradeFinder extends EventEmitter {
   /** Returns how good they are. What can't replace the current item is never better than it. */
   private async rate(listings: any[]): Promise<number[]> {
     const { req, keys } = this.last!;
-    this.set({ message: `Calculating ${listings.length} listings…`, waitUntil: undefined });
+    // A request that's waiting for its turn says more.
+    if (!this.state.waitUntil) this.set({ message: `Calculating ${listings.length} listings…` });
     const started = Date.now();
     const rated = await this.bridge.rateListings(req, keys, listings);
     this.log("upgrades: PoB rated", listings.length, "in", Date.now() - started, "ms");

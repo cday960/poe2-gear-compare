@@ -2,6 +2,7 @@
 //   node pob-bridge/test-upgrades.mjs [slot]
 import { constants, setPriority } from "node:os";
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,7 +11,7 @@ import { fileURLToPath } from "node:url";
 setPriority(constants.priority.PRIORITY_BELOW_NORMAL);
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const character = join(process.env.APPDATA, "Path of Building Community (PoE2)", "poe_api_response.json");
+const character = process.env.TEST_CHARACTER || join(process.env.APPDATA, "Path of Building Community (PoE2)", "poe_api_response.json");
 const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^LUA_(C?PATH|INIT)/i.test(k)));
 const child = spawn(join(root, "vendor", "runtime", "luajit.exe"), [join(root, "pob-bridge", "bridge.lua")], { cwd: join(root, "vendor", "pob2"), stdio: ["pipe", "pipe", "pipe"], env });
 let stderr = "";
@@ -61,6 +62,24 @@ try {
   const locked = await plan({ ...args, mustHave: [{ id: want.id, min: 1 }] });
   check("must-have affix is in every set", locked.sets.length > 0 && locked.sets.every((s) => s.stats.some((x) => x.id === want.id && x.required === 1)), want.text);
   check("an affix from another item type is refused", /can't appear/.test(await fails(plan({ ...args, mustHave: [{ id: "explicit.stat_1", min: 1 }] }))));
+  // Totals: from any affixes together.
+  const COLD = "pseudo.pseudo_total_cold_resistance", LIFE = "pseudo.pseudo_total_life";
+  const round = slots.find((s) => s.type === "Ring");
+  if (round) {
+    const list = affixes[types.Ring.category];
+    const cold = list.find((a) => a.id === COLD), plain = list.find((a) => a.text === "#% to Cold Resistance" || a.text === "+#% to Cold Resistance");
+    console.log("  totals for rings:", list.filter((a) => a.total).map((a) => `${a.text} ${a.min}-${a.max}`).join(", "));
+    check("totals can be must-haves, and reach further than one affix", list.filter((a) => a.total).length >= 10 && list[0].total && cold?.max > plain?.max, `${plain?.max} -> ${cold?.max}`);
+    const ask = (mustHave) => plan({ slot: round.slot, skills: [main.key], goal: "both", resists: "ignore", attributes: "ignore", mustHave });
+    const sum = await ask([{ id: COLD, min: 50 }, { id: LIFE, min: 80 }]);
+    const names = sum.sets.map((s) => s.affixes.map((a) => a.name).join(" | "));
+    check("they're in every set as asked", sum.sets.length > 0 && sum.sets.every((s) => s.stats.some((x) => x.id === COLD && x.required === 50) && s.stats.some((x) => x.id === LIFE && x.required === 80)), names[0]);
+    check("and not suggested once more as an affix", !names.some((n) => /\+\d+% to Cold Resistance|\+\d+ to maximum Life/.test(n)), names.join("; "));
+    const both = await ask([{ id: plain.id, min: 30 }, { id: COLD, min: 50 }]);
+    check("an affix and a total of the same can go together", both.sets.every((s) => s.stats.some((x) => x.id === COLD && x.required === 50) && s.stats.some((x) => x.id === plain.id && x.required === 30)));
+    const boots = slots.find((s) => s.type === "Gloves");
+    if (boots) check("50% total cold on gloves works out too", (await plan({ slot: boots.slot, skills: [main.key], goal: "defence", resists: "keep", mustHave: [{ id: COLD, min: 50 }] })).sets.length > 0);
+  }
   // Shown to the user as they are, so without the "file:line:" Lua puts in front.
   const messages = [await fails(plan({ ...args, mustHave: [{ id: "explicit.stat_1", min: 1 }] })), await fails(call("upgradePlan", { ...args, slot: "Nowhere" })), await fails(call("compare", { itemText: "not an item" }))];
   check("error messages have no file path", messages.every((m) => m && !/\.lua/.test(m)), messages.join(" / "));
@@ -254,6 +273,25 @@ try {
     check("a shortage is reported with its weapon set", drained.missing.some((m) => m.attr === "Str" && m.short > 0 && m.set > 0), JSON.stringify(drained.missing));
     const fine = await rateText(ring1, ["+50 to Strength", "+50 to Dexterity", "+50 to Intelligence"], { attributes: "need" });
     check("no shortage with plenty", !(fine.missing?.length));
+  }
+
+  // Radiance: no rolled amulet affix helps, "+1 to Level of all Skills" does (desecrated or corrupted).
+  const other = join(root, "test-character-radiance.json");
+  if (existsSync(other)) {
+    const loaded = await call("load", { path: other });
+    const radiance = loaded.skills.find((k) => k.label === "Radiance");
+    const amulet = (await call("upgradeSlots")).slots.find((s) => s.type === "Amulet");
+    const ask = { slot: amulet.slot, skills: [radiance.key], goal: "damage", resists: "ignore", attributes: "ignore" };
+    const rare = await plan(ask);
+    console.log("  Radiance, amulet:", rare.sets.map?.((s) => `${s.affixes[0].name} ${pct(s.score)}`).join(", "));
+    check("nothing rolled helps: finds the affix that does", rare.sets.length > 0 && rare.sets[0].affixes[0].rare && /Level of all Skills/.test(rare.sets[0].affixes[0].name) && rare.sets[0].score > 1);
+    check("from any source", rare.focus.sources && ["explicit", "desecrated", "enchant"].every((k) => rare.focus.any.some((a) => a.id === k + ".stat_4283407333")));
+    const rated = (await call("rateListings", { ...ask, asText: true, listings: [["Rarity: Rare", "Test Listing", "Crimson Amulet", "--------", "Item Level: 80", "--------", "+1 to Level of all Skills"].join("\n")] })).results[0];
+    check("and an amulet with it really is an upgrade", rated.damage > 1 && Math.abs(rated.damage - rare.sets[0].score) < 0.01, `${pct(rated.damage)}, predicted ${pct(rare.sets[0].score)}`);
+    await call("upgradeRefine", { set: 1, off: [] });
+    check("searching with that set again works", (await steps()).focus?.sources === true);
+    await call("upgradeRefine", { set: 1, off: [1] });
+    check("not without its only affix", /at least one/.test(await fails(steps())));
   }
 
   await call("upgradePlan", args);

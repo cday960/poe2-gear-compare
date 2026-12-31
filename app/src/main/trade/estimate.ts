@@ -1,4 +1,5 @@
 // Compares listings with the item being priced, and turns their prices into a range.
+import type { Money, Worths } from "../../shared/money";
 import type { PriceDiff, PriceEstimate, PriceRelation, PriceResult, PriceTrait } from "../../shared/types";
 
 /** Affixes more common than this on a listing don't make it better. */
@@ -55,13 +56,12 @@ export function compare(used: PriceTrait[], ignored: PriceTrait[], listing: Pric
   return { similarity: alike / (total + extra / 2), relation, quality: 1 + (gains - lacks) / total, diffs };
 }
 
-type Money = { amount: number; currency: string };
-
 /**
  * Every listing's price in the currency most of them are in. known: what currencies are worth in divine.
  * Without that: the site sorts by price whatever the currency, so the order shows what its rates are.
+ * worths: what one of each currency comes to in that currency, as far as known.
  */
-export function inOneCurrency(orders: string[][], prices: Map<string, Money>, known?: Map<string, number>): { currency: string; values: Map<string, number> } {
+export function inOneCurrency(orders: string[][], prices: Map<string, Money>, known?: Map<string, number>): { currency: string; values: Map<string, number>; worths: Worths } {
   const uses = new Map<string, number>();
   for (const p of prices.values()) uses.set(p.currency, (uses.get(p.currency) ?? 0) + 1);
   const currency = [...uses].sort((a, b) => b[1] - a[1] || Number(b[0] === "divine") - Number(a[0] === "divine"))[0]?.[0] ?? "divine";
@@ -98,7 +98,7 @@ export function inOneCurrency(orders: string[][], prices: Map<string, Money>, kn
     else if (below && above < Infinity) values.set(id, Math.sqrt(below * above));
     else if (below || above < Infinity) values.set(id, below || above);
   }
-  return { currency, values };
+  return { currency, values, worths: { ...Object.fromEntries(rates), [currency]: 1 } };
 }
 
 /**

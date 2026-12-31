@@ -2,10 +2,10 @@
 import { EventEmitter } from "node:events";
 import { withAdded } from "../../shared/price-stats";
 import type { PriceAsked, PriceItem, PriceListing, PricePart, PriceResult, PriceState, PriceTrait, PriceWish } from "../../shared/types";
-import { FETCH_SIZE, TradeError, type TradeClient } from "./client";
+import { all, FETCH_SIZE, TradeError, type TradeClient } from "./client";
 import { cheapOnes, compare, estimate, inOneCurrency } from "./estimate";
-import { list, listingInfo, PACE_MS, pause, spread } from "./finder";
-import { buildPriceSearch, defaultWishes, ladder, strictness, wished, type Rung } from "./price-query";
+import { list, listingInfo, spread } from "./finder";
+import { buildPriceSearch, defaultWishes, LEANEST, ladder, strictness, wished, type Rung } from "./price-query";
 import { itemSearchId } from "./query";
 import type { RateList, Rates } from "./rates";
 
@@ -15,8 +15,6 @@ const ENOUGH = 10;
 const TOO_MANY = 50;
 /** Searches in one check, at most. */
 const SEARCHES = 3;
-/** Listings loaded right away, after which it's one request per PACE_MS. */
-const FIRST = 20;
 /** Listings to compare in one check. The user can ask for more. */
 const CHECK = 20;
 /** How many times fewer a search finds per bit of strictness, as log2: affixes go together more than chance has it. */
@@ -154,12 +152,16 @@ export class PriceChecker extends EventEmitter {
   private waiting = (message: string) => (ms: number) => this.set({ message, waitUntil: ms > 1500 ? Date.now() + ms : undefined });
 
   private async search(step: number, rungs: Rung[], listing: PriceListing, league: string, signal: AbortSignal): Promise<Found> {
-    const { body, asked } = buildPriceSearch(this.state.item!, this.state.wishes, rungs[step], listing);
+    const leaner = Array.from({ length: LEANEST + 1 }, (_, lean) => buildPriceSearch(this.state.item!, this.state.wishes, rungs[step], listing, lean));
+    return this.client.complexity.first(leaner.map((s) => s.body), (body) => this.send(body, leaner.find((s) => s.body === body)!.asked, step, rungs.length, league, signal));
+  }
+
+  private async send(body: any, asked: PriceAsked, step: number, steps: number, league: string, signal: AbortSignal): Promise<Found> {
     const key = JSON.stringify([league, body]);
     const hit = this.searches.get(key);
-    if (hit && Date.now() - hit.at < CACHE_MS) return { ...hit, step };
+    if (hit && Date.now() - hit.at < CACHE_MS) return { ...hit, step, asked };
     const reply = await this.client.search(league, body, signal, this.waiting("Searching…"));
-    this.log("price: step", step + 1, "of", rungs.length, "total", reply.total, "named", reply.result.length, JSON.stringify(body));
+    this.log("price: step", step + 1, "of", steps, "total", reply.total, "named", reply.result.length, JSON.stringify(body));
     const found: Found = { at: Date.now(), step, body, asked, id: reply.id, total: reply.total, named: reply.result };
     this.searches.set(key, found);
     if (this.searches.size > 30) this.searches.delete(this.searches.keys().next().value!);
@@ -204,8 +206,8 @@ export class PriceChecker extends EventEmitter {
   }
 
   /** What's still to be compared: the closest matches, the cheapest, then spread over the prices. */
-  private left(): string[] {
-    const { main, close, asked } = this.run!;
+  private left(asked = this.run!.asked): string[] {
+    const { main, close } = this.run!;
     const close10 = (close?.named ?? []).filter((id) => !asked.has(id));
     // Usually the wider search named them too. Then they can share a request with others.
     if (close10.some((id) => !main.named.includes(id))) return close10;
@@ -215,37 +217,38 @@ export class PriceChecker extends EventEmitter {
   private async look(signal: AbortSignal): Promise<void> {
     const run = this.run!;
     this.show();
-    while (run.asked.size < run.check) {
-      if (signal.aborted) throw new TradeError("stopped", "Stopped.");
-      const left = this.left();
+    // Which ones doesn't depend on what the others turn out to be, so they're all requested at once.
+    const planned = new Set(run.asked);
+    const batches: string[][] = [];
+    while (planned.size < run.check) {
+      const left = this.left(planned);
       if (!left.length) break;
-      const first = run.close?.named.includes(left[0]) || !run.main.named.some((id) => run.asked.has(id) && !run.close?.named.includes(id));
+      const first = run.close?.named.includes(left[0]) || !run.main.named.some((id) => planned.has(id) && !run.close?.named.includes(id));
       const ids = first ? left.slice(0, FETCH_SIZE) : spread(left, FETCH_SIZE);
-      const missing = ids.filter((id) => !this.entries.has(id));
-      if (missing.length) {
-        if (run.asked.size >= FIRST) await this.pace(signal);
-        const source = ids.every((id) => run.main.named.includes(id)) ? run.main : run.close!;
-        const listings = await this.client.listings(missing, source.id, signal, this.waiting("Loading listings…"));
-        const read = listings.length ? await this.bridge.priceListings(listings) : [];
-        const failed = read.filter((r) => r.error);
-        if (failed.length) this.log("price: unreadable listings", failed.length, failed[0].error);
-        for (const id of missing) {
-          const i = listings.findIndex((l) => String(l.id) === id);
-          this.entries.set(id, { at: Date.now(), entry: listings[i] ?? null, traits: read[i]?.error ? undefined : list(read[i]?.traits), parts: partsOf(read[i]?.parts) });
-        }
-      }
-      for (const id of ids) run.asked.add(id);
-      this.show();
+      for (const id of ids) planned.add(id);
+      batches.push(ids);
     }
+    await all(batches.map((ids) => this.load(ids, signal)));
     const { results, estimate: e } = this.state;
     this.log("price: compared", results.map((r) => `${r.price ? `${r.price.amount} ${r.price.currency}` : "?"} ${Math.round(r.similarity * 100)}% ${r.relation}${r.cheap ? " cheap" : ""}`).join(", "), "=>", JSON.stringify(e));
   }
 
-  private async pace(signal: AbortSignal): Promise<void> {
-    const next = this.client.lastSent + PACE_MS;
-    if (next <= Date.now()) return;
-    this.set({ message: `${this.run!.asked.size} listings compared.`, waitUntil: next });
-    await pause(next - Date.now(), signal);
+  private async load(ids: string[], signal: AbortSignal): Promise<void> {
+    const run = this.run!;
+    const missing = ids.filter((id) => !this.entries.has(id));
+    if (missing.length) {
+      const source = ids.every((id) => run.main.named.includes(id)) ? run.main : run.close!;
+      const listings = await this.client.listings(missing, source.id, signal, this.waiting("Loading listings…"));
+      const read = listings.length ? await this.bridge.priceListings(listings) : [];
+      const failed = read.filter((r) => r.error);
+      if (failed.length) this.log("price: unreadable listings", failed.length, failed[0].error);
+      for (const id of missing) {
+        const i = listings.findIndex((l) => String(l.id) === id);
+        this.entries.set(id, { at: Date.now(), entry: listings[i] ?? null, traits: read[i]?.error ? undefined : list(read[i]?.traits), parts: partsOf(read[i]?.parts) });
+      }
+    }
+    for (const id of ids) run.asked.add(id);
+    this.show();
   }
 
   /** Works everything out again from the listings loaded so far. */
@@ -264,7 +267,7 @@ export class PriceChecker extends EventEmitter {
       results.push({ ...info, ...compare(used, ignored, withAdded(known.traits, known.parts, used)), level: Number(known.entry.item?.ilvl) || undefined, listed: Date.parse(known.entry.listing?.indexed) || undefined });
       if (info.price) prices.set(id, info.price);
     }
-    const { currency, values } = inOneCurrency([main.named, ...(close ? [close.named] : [])], prices, this.known);
+    const { currency, values, worths } = inOneCurrency([main.named, ...(close ? [close.named] : [])], prices, this.known);
     const cheap = cheapOnes(results, values);
     for (const r of results) {
       r.cheap = cheap.has(r.id) || undefined;
@@ -273,6 +276,7 @@ export class PriceChecker extends EventEmitter {
     results.sort((a, b) => b.similarity - a.similarity || (a.worth ?? Infinity) - (b.worth ?? Infinity));
     this.set({
       results,
+      worths,
       estimate: estimate(results.filter((r) => !r.cheap), values, currency),
       estimateAll: estimate(results, values, currency),
       search: { id: main.id, total: main.total, close: close?.total, compared: asked.size, more: Math.min(MORE, this.left().length), step: main.step, steps: rungs.length, asked: main.asked },

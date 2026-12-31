@@ -82,7 +82,7 @@ try {
     limiter.sent("search");
     const r = s.request();
     limiter.received("search", r.status, r.headers);
-    // They're placed at the latest time they can have been made, so the safety margin still applies. The gap between requests is 2 s.
+    // They're placed at the latest time they can have been made, so the safety margin still applies.
     check("old requests by others don't cause a long wait", limiter.waitFor("search") <= 2000, `${limiter.waitFor("search")} ms`);
   }
 
@@ -151,10 +151,46 @@ try {
   {
     const t = client(() => json({ error: { code: 2, message: "Query is too complex" } }, 400));
     check("the site's own error is shown", /too complex/.test((await t.search()).message));
+    await t.search();
     const stop = new AbortController();
     const waiting = t.search(stop.signal);
     setTimeout(() => stop.abort(), 100);
-    check("stopping while waiting sends nothing", (await waiting).code === "stopped" && t.calls.length === 1);
+    check("stopping while waiting sends nothing", (await waiting).code === "stopped" && t.calls.length === 2);
+  }
+  // Several at once, against a site that counts and takes its time.
+  {
+    const rules = { fetch: [[12, 4, 10], [16, 12, 300], [50, 300, 300]], search: [[5, 10, 60], [15, 60, 300], [30, 300, 1800]] };
+    const clock = { get t() { return Date.now(); } };
+    const sites = { fetch: site(rules.fetch, clock), search: site(rules.search, clock) };
+    let busy = 0, most = 0, sent = 0;
+    const slow = async (url) => {
+      const kind = url.includes("/fetch/") ? "fetch" : "search";
+      sent++;
+      most = Math.max(most, ++busy);
+      const r = sites[kind].request();
+      await new Promise((done) => setTimeout(done, 100 + random() * 300));
+      busy--;
+      r.headers.set("X-Rate-Limit-Policy", `trade-${kind}-request-limit`);
+      return new Response(JSON.stringify(kind === "fetch" ? { result: [{ id: "x", item: {} }] } : { id: "q", total: 1, result: ["x"] }), { status: r.status, headers: r.headers });
+    };
+    const c = new TradeClient("http://test", new RateLimiter(), slow);
+    const signal = new AbortController().signal;
+    const begun = Date.now();
+    await c.search("A", {}, signal, () => {});
+    await Promise.all(Array.from({ length: 16 }, (_, i) => c.listings([String(i)], "q", signal, () => {})));
+    const took = (Date.now() - begun) / 1000;
+    check("16 loads at once: at most 3 on their way, never over the limits", most === 3 && sent === 17 && !sites.fetch.over && !sites.search.over, `${most} at once, ${took.toFixed(1)} s`);
+    // A search that has to wait doesn't hold up listings.
+    const order = [];
+    const quick = new TradeClient("http://test", { blockedFor: () => 0, waitFor: (k) => (k === "search" && order.length < 1 ? 100 : 0), sent: (k) => order.push(k), received() {}, block() {} }, slow);
+    await Promise.all([quick.search("A", {}, signal, () => {}), quick.listings(["1"], "q", signal, () => {})]);
+    check("listings don't wait behind a search", order.join() === "fetch,search", order.join());
+  }
+  {
+    let sent = 0;
+    const c = new TradeClient("http://test", new RateLimiter(), async () => { sent++; await new Promise((done) => setTimeout(done, 100)); return new Response("", { status: 429, headers: { "Retry-After": "600" } }); });
+    const replies = await Promise.all([1, 2, 3, 4, 5, 6].map((i) => c.listings([String(i)], "q", new AbortController().signal, () => {}).then(() => "ok", (e) => e.code)));
+    check("told to wait during a burst: only what was already on its way was sent", sent <= 3 && replies.every((r) => r === "rate-limited"), `${sent} sent, ${replies}`);
   }
 
   // What's asked for when there's too much for sale. Each step has to find fewer items, never others.

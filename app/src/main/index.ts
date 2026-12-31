@@ -70,6 +70,21 @@ function selectedSkillKeys(skills: SkillInfo[], wanted: string[]): { keys: strin
   return { keys: [...skills].filter((s) => s.dps > 0).sort((a, b) => b.dps - a.dps).slice(0, 3).map((s) => s.key), auto: true };
 }
 
+/**
+ * Another character: forget the picked skills. The list only shows the current character's, so old picks
+ * couldn't be seen or unticked, but would count again as soon as a skill has the same name.
+ */
+function forgetOldSkills(): void {
+  const cur = character.current;
+  const { selectedSkills, skillsFor } = settings.get();
+  if (!cur || skillsFor === cur.character.name) return;
+  // Saved before the character was: keep what this one has.
+  const has = new Set(cur.skills.flatMap((s) => (s.isDefault ? [s.label, s.groupLabel] : [s.label])));
+  const kept = skillsFor === undefined ? selectedSkills.filter((label) => has.has(label)) : [];
+  if (kept.length < selectedSkills.length) log("another character: picked skills", selectedSkills.length, "->", kept.length);
+  settings.update({ selectedSkills: kept, skillsFor: cur.character.name });
+}
+
 // ---------------------------------------------------------------------------
 // Compare flow
 // ---------------------------------------------------------------------------
@@ -541,6 +556,7 @@ app.whenReady().then(async () => {
   }
 
   bridge.on("status", broadcastState);
+  character.on("change", forgetOldSkills); // first, so the new skills are never shown with old picks
   character.on("change", broadcastState);
   character.on("imported", onImported);
 
