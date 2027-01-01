@@ -100,7 +100,7 @@ try {
       limiter.received(kind, 200, rules(kind, "1:10:0,1:300:0"));
     }
     const most = Math.max(...sent.map((t) => sent.filter((x) => x > t - 300_000 && x <= t).length));
-    check("never more than 30 requests of both kinds in 5 minutes", most === 30 && sent[29] - sent[0] < 60_000, `${most}, the first 30 in ${(sent[29] - sent[0]) / 1000} s`);
+    check("never more than 25 requests of both kinds in 5 minutes", most === 25 && sent[24] - sent[0] < 60_000, `${most}, the first 25 in ${(sent[24] - sent[0]) / 1000} s`);
     // The browser's requests, as the site counts them.
     const shared = new RateLimiter({ now: () => clock.t });
     shared.sent("search");

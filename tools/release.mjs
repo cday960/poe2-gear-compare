@@ -170,6 +170,7 @@ The addon isn't signed by Mozilla yet, so Firefox removes it when it closes. Chr
 |---|---|
 | **Ctrl+G** over an item | compare; press again for PoB's full stat list |
 | **Ctrl+Shift+D** over an item | price check: similar items for sale, and what yours may be worth |
+| **Ctrl+Shift+V** with a special stash tab open | read the tab and add it to the Stash list with prices |
 | hold **Ctrl** | drag the popup |
 | **Ctrl+Shift+G** | sync your character from PoB2 (press twice if it's stale to bring PoB2 forward) |
 | **Ctrl+Shift+S** | Settings as an in-game overlay (Windowed/Borderless mode); Esc to go back |

@@ -71,6 +71,8 @@ const server = createServer(async (req, res) => {
   const kind = req.url.startsWith("/api/trade2/search/poe2/") && req.method === "POST" ? "search" : req.url.startsWith("/api/trade2/fetch/") ? "fetch" : null;
   if (req.url.startsWith("/api/currency-exchange/poe2/")) {
     asked.rates++;
+    // The top bar asks as soon as there's a character, before this test knows its league.
+    while (pricing && !asked.league) await sleep(50);
     if (!asked.league) return res.writeHead(500).end();
     const [div, ex, chaos] = ["CurrencyModValues", "CurrencyAddModToRare", "CurrencyRerollRare"].map((x) => `Metadata/Items/Currency/${x}`);
     const pair = (a, b, x, y) => ({ league: asked.league, market_pair: [a, b], lowest_ratio: { [a]: x, [b]: y }, highest_ratio: { [a]: x, [b]: y }, highest_stock: { [a]: 9, [b]: 9 } });

@@ -57,6 +57,14 @@ export const paths = {
   get tradeLimitsFile() {
     return join(app.getPath("userData"), "trade-limits.json");
   },
+  /** What the scans of stash tabs found. */
+  get stashFile() {
+    return join(app.getPath("userData"), "stash.json");
+  },
+  /** The last picture that couldn't be read well, to find out why. Only on this PC. */
+  get stashPicture() {
+    return join(app.getPath("userData"), "stash-last.png");
+  },
   /** Pictures of the currencies, each fetched once. */
   get currencyIconsDir() {
     return join(app.getPath("userData"), "currency-icons");

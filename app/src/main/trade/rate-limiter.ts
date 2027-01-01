@@ -38,10 +38,10 @@ const SHARE = 0.7;
 const MARGIN_MS = 1500;
 const DEFAULT_BLOCK_S = 300;
 /**
- * The site also turns an address away for 10 minutes without naming a limit. Seen after about 36
- * requests of both kinds in 5 minutes, the browser's included. So: a limit of our own on all together.
+ * The site also turns an address away for 10 minutes without naming a limit. Seen after about 27
+ * requests of both kinds in 5 minutes, the browser's possibly not counted. So: a limit of our own on all together.
  */
-const OVERALL = { max: 30, period: 300 };
+const OVERALL = { max: 25, period: 300 };
 
 const empty = (): LimiterState => ({ rules: {}, hits: {}, policies: {}, blockedUntil: 0 });
 

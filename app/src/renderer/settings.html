@@ -7,16 +7,20 @@
   <link rel="stylesheet" href="settings.css">
 </head>
 <body>
-  <div id="overlay-bar" class="overlay-bar" hidden>
-    <span>In-game overlay</span>
-    <span class="muted"><b id="overlay-key">Esc</b> or click the game to go back</span>
-    <button id="overlay-close">Back to game</button>
-  </div>
-  <nav class="tabs">
-    <button id="tab-settings" class="on">Settings</button>
-    <button id="tab-upgrades">Find upgrades</button>
-    <button id="tab-price">Price check</button>
-  </nav>
+  <header class="top">
+    <!-- Also the handle to move the window by: it has no title bar. -->
+    <div class="top-bar">
+      <span id="overlay-hint" class="muted" hidden><b id="overlay-key"></b> <span id="overlay-how"></span></span>
+      <div id="top-rates" class="top-rates"></div>
+      <button id="overlay-close" aria-label="Close" title="Close">&#x2715;</button>
+    </div>
+    <nav class="tabs">
+      <button id="tab-stash" class="on">Stash</button>
+      <button id="tab-upgrades">Find upgrades</button>
+      <button id="tab-price">Price check</button>
+      <button id="tab-settings">Settings</button>
+    </nav>
+  </header>
   <main id="page-upgrades" hidden>
     <section>
       <div class="up-title">
@@ -190,7 +194,36 @@
     </section>
     <p class="muted">Prices and listings come from the Path of Exile trade site. How rare affixes are is estimated by poe2db.tw. This product isn't affiliated with or endorsed by Grinding Gear Games in any way.</p>
   </main>
-  <main id="page-settings">
+  <main id="page-stash">
+    <section>
+      <p class="muted">Open a special stash tab in the game, like Currency, Essence or Runes, and press <b id="st-key"></b> with the mouse off its items. Each press reads the tab you see and shows everything in it. This list stays open while you play. Pages within a tab count as tabs of their own.</p>
+      <div id="st-status" class="muted" role="status"></div>
+    </section>
+    <section id="st-found" hidden>
+      <div class="pc-summary">
+        <select id="st-view" aria-label="Show"></select>
+        <div id="st-total" class="pc-price"></div>
+        <label class="st-below">Hide below <input type="number" id="st-below" class="num" min="0" step="any" value="0">
+          <select id="st-unit" aria-label="Currency">
+            <option value="exalted">Exalted</option>
+            <option value="chaos">Chaos</option>
+            <option value="divine">Divine</option>
+          </select>
+        </label>
+      </div>
+      <details class="st-scanned">
+        <summary id="st-scanned" class="muted"></summary>
+        <div id="st-tabs"></div>
+      </details>
+      <p id="st-doubts" class="warn" hidden></p>
+      <div class="st-line st-heads"><span>Item</span><span>Have</span><span>Each</span><span>Total</span></div>
+      <div id="st-list"></div>
+      <p id="st-hidden" class="muted"></p>
+      <p id="st-others" class="muted"></p>
+    </section>
+    <p class="muted">Tabs are read on this PC from a picture of the game, and nothing is sent anywhere. This product isn't affiliated with or endorsed by Grinding Gear Games in any way.</p>
+  </main>
+  <main id="page-settings" hidden>
     <section>
       <h2>Character</h2>
       <div id="pob-outdated" class="notice" hidden></div>
@@ -238,14 +271,13 @@
 
     <section>
       <h2>Hotkeys</h2>
-      <p class="muted">Click one, then press the keys you want.</p>
+      <p class="muted">Click one, then press the keys you want. They only work while Path of Exile 2 is the active window.</p>
       <div id="hotkeys"></div>
       <p class="muted">Sync reloads your latest PoB2 import and shows how old it is. Press it twice to bring PoB2 forward and re-import. The settings overlay opens this window on top of the game (works in Windowed / Borderless mode).</p>
     </section>
 
     <section>
       <h2>Options</h2>
-      <label class="block"><input type="checkbox" id="opt-focus"> Only react while Path of Exile 2 is the active window (the Settings hotkey always does)</label>
       <label class="block"><input type="checkbox" id="opt-restore"> Restore my clipboard after grabbing an item</label>
       <div class="row">
         <label for="opt-currency">Currencies in prices</label>

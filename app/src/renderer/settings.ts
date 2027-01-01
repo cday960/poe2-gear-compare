@@ -3,6 +3,8 @@ import type { AddonState, AppState, Settings } from "../shared/types";
 import { hotkeyLabel, hotkeyParts, keyFrom, types } from "../shared/keys";
 import { el, showPictures } from "./common";
 import { initPrice } from "./price";
+import { initStash } from "./stash";
+import { initTopRates } from "./top-rates";
 import { initUpgrades } from "./upgrades";
 
 declare global {
@@ -198,10 +200,11 @@ function renderPosition(): void {
   $<HTMLButtonElement>("pos-reset").disabled = !p;
 }
 
-type HotkeyField = "hotkey" | "priceHotkey" | "syncHotkey" | "settingsHotkey";
+type HotkeyField = "hotkey" | "priceHotkey" | "stashHotkey" | "syncHotkey" | "settingsHotkey";
 const HOTKEY_ROWS: Array<[HotkeyField, string]> = [
   ["hotkey", "Compare item"],
   ["priceHotkey", "Price check"],
+  ["stashHotkey", "Scan stash tab"],
   ["syncHotkey", "Sync character"],
   ["settingsHotkey", "Settings overlay"],
 ];
@@ -283,16 +286,13 @@ async function init(): Promise<void> {
 
   initHotkeys();
 
-  const focus = $<HTMLInputElement>("opt-focus");
   const restore = $<HTMLInputElement>("opt-restore");
   const cache = $<HTMLInputElement>("opt-cache");
   const sets = $<HTMLSelectElement>("weapon-sets");
   sets.value = settings.weaponSets;
   sets.addEventListener("change", async () => (settings = await window.api.updateSettings({ weaponSets: sets.value as Settings["weaponSets"] })));
-  focus.checked = settings.requireGameFocus;
   restore.checked = settings.restoreClipboard;
   cache.value = settings.pobCachePath;
-  focus.addEventListener("change", async () => (settings = await window.api.updateSettings({ requireGameFocus: focus.checked })));
   restore.addEventListener("change", async () => (settings = await window.api.updateSettings({ restoreClipboard: restore.checked })));
   const currencies = $<HTMLSelectElement>("opt-currency");
   currencies.value = settings.currencyStyle;
@@ -307,8 +307,17 @@ async function init(): Promise<void> {
   void initRestart();
   void initAddon();
   initOverlay();
-  const upgrades = initUpgrades(() => ({ settings, state }));
+  const stash = initStash(() => settings);
+  const upgrades = initUpgrades(() => ({ settings, state }), (tab) => {
+    stash.shown(tab === "stash");
+    window.api.tabShown(tab);
+    overlayHint();
+  });
   const price = initPrice(() => settings, async (patch) => { settings = await window.api.updateSettings(patch); });
+
+  const topRates = initTopRates();
+  $(`tab-${(await window.api.wantedTab()) ?? "stash"}`).click();
+  document.body.dataset.ready = "yes";
 
   const penSel = $<HTMLSelectElement>("pen-select");
   for (const [v, label] of PENALTIES) penSel.append(new Option(label, String(v)));
@@ -354,10 +363,12 @@ async function init(): Promise<void> {
     renderPenalty();
     upgrades.refresh();
     price.refresh();
+    stash.refresh();
   });
 
   window.api.onState((s) => {
     state = s;
+    topRates.refresh();
     renderStatus();
     renderSkills();
     renderResists();
@@ -397,17 +408,25 @@ async function initRestart(): Promise<void> {
   });
 }
 
+/** Esc only reaches this window while it has the keyboard, and the stash list usually leaves that with the game. */
+function overlayHint(): void {
+  const stays = !$("page-stash").hidden;
+  $("overlay-key").textContent = hotkeyLabel(settings.settingsHotkey);
+  $("overlay-how").textContent = "closes this";
+  $("overlay-hint").title = stays ? "The stash list stays open while you play." : "Esc or a click on the game does too.";
+}
+
 function initOverlay(): void {
-  const bar = $("overlay-bar");
+  const hint = $("overlay-hint");
   window.api.onOverlay((on) => {
-    bar.hidden = !on;
-    $("overlay-key").textContent = `Esc / ${hotkeyLabel(settings.settingsHotkey)}`;
-    if (on) window.scrollTo(0, 0);
+    hint.hidden = !on;
+    overlayHint();
+    if (on && $("page-stash").hidden) window.scrollTo(0, 0);
   });
   $("overlay-close").addEventListener("click", () => window.api.dismissOverlay());
   document.addEventListener("keydown", (e) => {
     // Esc in a text field, open dropdown or menu belongs to that first.
-    if (e.key === "Escape" && !bar.hidden && !document.querySelector(":popover-open") && !(e.target instanceof HTMLInputElement && e.target.type !== "checkbox")) {
+    if (e.key === "Escape" && !hint.hidden && !document.querySelector(":popover-open") && !(e.target instanceof HTMLInputElement && e.target.type !== "checkbox")) {
       window.api.dismissOverlay();
     }
   });

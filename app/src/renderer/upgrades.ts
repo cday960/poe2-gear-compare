@@ -18,7 +18,7 @@ function defaultGoals(s: UpgradeSlot, type: string): string[] {
   return [/Gloves|Ring|Amulet|Quiver/.test(type) ? "both" : "defence", "keep"];
 }
 
-export function initUpgrades(app: () => { settings: Settings; state: AppState }): { refresh(): void } {
+export function initUpgrades(app: () => { settings: Settings; state: AppState }, onTab: (tab: string) => void): { refresh(): void } {
   let options: UpgradeOptions | undefined;
   let optionsFor = "";
   let chosen: Chosen[] = [];
@@ -69,16 +69,18 @@ export function initUpgrades(app: () => { settings: Settings; state: AppState })
 
   // --- tabs
   const show = (tab: string) => {
-    for (const name of ["settings", "upgrades", "price"]) {
+    for (const name of ["settings", "upgrades", "price", "stash"]) {
       $(`page-${name}`).hidden = name !== tab;
       $(`tab-${name}`).classList.toggle("on", name === tab);
     }
     if (tab === "upgrades") refresh();
+    onTab(tab);
     window.scrollTo(0, 0);
   };
   $("tab-settings").addEventListener("click", () => show("settings"));
   $("tab-upgrades").addEventListener("click", () => show("upgrades"));
   $("tab-price").addEventListener("click", () => show("price"));
+  $("tab-stash").addEventListener("click", () => show("stash"));
   $("up-skills-edit").addEventListener("click", () => {
     show("settings");
     $("skills").scrollIntoView({ block: "center" });

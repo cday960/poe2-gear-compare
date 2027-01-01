@@ -133,6 +133,20 @@ export function isGameFocused(): boolean {
   return GAME_TITLES.has(foregroundWindowTitle().trim());
 }
 
+const RECT = koffi.struct("RECT", { left: "int32", top: "int32", right: "int32", bottom: "int32" });
+const POINT = koffi.struct("POINT", { x: "int32", y: "int32" });
+const GetClientRect = user32.func("bool __stdcall GetClientRect(void *hWnd, _Out_ RECT *lpRect)");
+const ClientToScreen = user32.func("bool __stdcall ClientToScreen(void *hWnd, _Inout_ POINT *lpPoint)");
+
+/** Where the game is drawn, without a title bar, in real pixels. Undefined when it isn't in front. */
+export function gameArea(): { x: number; y: number; width: number; height: number } | undefined {
+  const hwnd = GetForegroundWindow();
+  if (!hwnd || !GAME_TITLES.has(windowTitle(hwnd).trim())) return undefined;
+  const size = { left: 0, top: 0, right: 0, bottom: 0 }, corner = { x: 0, y: 0 };
+  if (!GetClientRect(hwnd, size) || !ClientToScreen(hwnd, corner) || size.right < 1 || size.bottom < 1) return undefined;
+  return { x: corner.x, y: corner.y, width: size.right, height: size.bottom };
+}
+
 /** HWND from BrowserWindow.getNativeWindowHandle(). */
 export function hwndFromHandle(buf: Buffer): unknown {
   return koffi.decode(buf, "void *");

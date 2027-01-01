@@ -48,7 +48,7 @@ const listed = (g) => ({ id: "x", listing: {}, item: { name: g.name ?? "", typeL
 
 try {
   const { ladder, buildPriceSearch, defaultWishes } = await load("price-query");
-  const { ratesFrom } = await load("rates");
+  const { ratesFrom, pricesFrom } = await load("rates");
   const { compare, estimate } = await load("estimate");
   await ready;
   const items = {};
@@ -173,6 +173,22 @@ try {
   // Rates by way of another currency, and only for this league.
   const id = (x) => `Metadata/Items/Currency/${x}`;
   const market = (league, a, b, x, y) => ({ league, market_pair: [id(a), id(b)], lowest_ratio: { [id(a)]: x, [id(b)]: y } });
+  const sold = (a, b, va, vb, low, high) => ({ league: "A", market_pair: [a, b].map((x) => `Metadata/Items/Currency/${x}`), ...Object.fromEntries([["volume_traded", [va, vb]], ["lowest_ratio", low], ["highest_ratio", high]].map(([k, v]) => [k, { [`Metadata/Items/Currency/${a}`]: v[0], [`Metadata/Items/Currency/${b}`]: v[1] }])) });
+  const averaged = ratesFrom([sold("CurrencyModValues", "CurrencyAddModToRare", 1000, 328_000, [1, 50], [1, 344]), sold("CurrencyCorrupt", "CurrencyModValues", 1, 1, [1, 1], [1, 1]), sold("CurrencyCorrupt", "CurrencyAddModToRare", 5000, 16_400, [1, 3], [1, 4])], "A");
+  check("rates are the average of everything traded, from the biggest market", Math.abs(1 / averaged.get("exalted") - 328) < 0.01 && Math.abs(averaged.get("vaal") - 0.01) < 1e-6, JSON.stringify([...averaged]));
+  // Real markets of 2026-12-31. In the game, 24 of the first and 8 of the second went for 1 exalted.
+  const goods = (item, currency, sold, paid, low, high, forSale, offered) => { const [a, b] = [item, `Metadata/Items/Currency/${currency}`]; return { league: "A", market_pair: [a, b], volume_traded: { [a]: sold, [b]: paid }, lowest_ratio: { [a]: low[0], [b]: low[1] }, highest_ratio: { [a]: high[0], [b]: high[1] }, highest_stock: { [a]: forSale, [b]: offered } }; };
+  const [EX, C, D] = ["CurrencyAddModToRare", "CurrencyRerollRare", "CurrencyModValues"];
+  const inDivine = new Map([["divine", 1], ["exalted", 0.003], ["chaos", 0.055]]);
+  const priced = pricesFrom([[
+    goods("Body", EX, 534, 128, [1, 1], [29, 1], 4611, 50), goods("Body", C, 102, 11, [8, 1], [12, 1], 1778, 12), goods("Body", D, 42, 1, [42, 1], [42, 1], 607, 0),
+    goods("Grounding", EX, 536, 615, [1, 2], [8, 1], 1024, 207), goods("Grounding", C, 294, 36, [5, 1], [35, 1], 1861, 6), goods("Grounding", D, 84, 2, [42, 1], [42, 1], 1203, 3),
+    goods("Haste", EX, 915, 8052, [1, 14], [1, 8], 526, 27834), goods("Haste", D, 280, 11, [25, 1], [28, 1], 1512, 13),
+    goods("Ice", EX, 116, 23, [5, 1], [10, 1], 2447, 0), goods("Ice", C, 161, 11, [14, 1], [15, 1], 1169, 0),
+  ]], "A", inDivine);
+  const forOne = (item) => 0.003 / priced.get(item).worth;
+  check("things nobody wants cost what the cheapest go for, not what one buyer overpaid", forOne("Body") > 18 && forOne("Body") < 30 && forOne("Grounding") > 4 && forOne("Grounding") < 9 && forOne("Ice") > 8, ["Body", "Grounding", "Ice"].map((x) => forOne(x).toFixed(1)).join(" "));
+  check("things in demand cost the average", Math.abs(1 / forOne("Haste") - 8.8) < 0.1, 1 / forOne("Haste"));
   const rates = ratesFrom([market("A", "CurrencyModValues", "CurrencyAddModToRare", 1, 200), market("A", "CurrencyRerollRare", "CurrencyAddModToRare", 1, 10), market("B", "CurrencyModValues", "CurrencyAddModToRare", 1, 5), { league: "A" }], "A");
   check("exchange rates, also without a direct market", Math.abs(rates.get("exalted") - 0.005) < 1e-9 && Math.abs(rates.get("chaos") - 0.05) < 1e-9, JSON.stringify([...rates]));
   const few = [{ id: "a", similarity: 0.9, relation: "same", quality: 1 }];

@@ -8,12 +8,12 @@ function defaults(): Settings {
   return {
     hotkey: { key: "G", ctrl: true, shift: false, alt: false },
     priceHotkey: { key: "D", ctrl: true, shift: true, alt: false },
+    stashHotkey: { key: "V", ctrl: true, shift: true, alt: false },
     syncHotkey: { key: "G", ctrl: true, shift: true, alt: false },
     settingsHotkey: { key: "S", ctrl: true, shift: true, alt: false },
     selectedSkills: [],
     weaponSets: "match",
     pobCachePath: paths.defaultPobCache,
-    requireGameFocus: true,
     restoreClipboard: true,
     popupPosition: null,
     resistancePenalty: -60,
@@ -32,6 +32,7 @@ class SettingsStore extends EventEmitter {
       const d = defaults();
       this.value = { ...d, ...saved, hotkey: { ...d.hotkey, ...saved.hotkey }, syncHotkey: { ...d.syncHotkey, ...saved.syncHotkey },
         priceHotkey: { ...d.priceHotkey, ...saved.priceHotkey },
+        stashHotkey: { ...d.stashHotkey, ...saved.stashHotkey },
         settingsHotkey: { ...d.settingsHotkey, ...saved.settingsHotkey } };
     } catch {
       this.value = defaults();

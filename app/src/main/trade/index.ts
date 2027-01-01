@@ -24,7 +24,7 @@ export const tradeSearchUrl = (league: string, id: string) =>
   `${SITE}/trade2/search/poe2/${encodeURIComponent(league)}/${encodeURIComponent(id)}`;
 
 /** Both go through one client, so they share the limits and never send at the same time. */
-export function createTrade(bridge: FinderBridge & PriceBridge): { finder: UpgradeFinder; pricer: PriceChecker; icons: CurrencyIcons } {
+export function createTrade(bridge: FinderBridge & PriceBridge): { finder: UpgradeFinder; pricer: PriceChecker; rates: Rates; icons: CurrencyIcons } {
   let saved: unknown;
   try {
     saved = JSON.parse(readFileSync(paths.tradeLimitsFile, "utf8"));
@@ -51,9 +51,11 @@ export function createTrade(bridge: FinderBridge & PriceBridge): { finder: Upgra
   };
   const client = new TradeClient(host(), limiter, fetch, log);
   const files = host() === SITE ? FILES : host();
+  const rates = new Rates(files, fetch, log);
   return {
+    rates,
     finder: new UpgradeFinder(bridge, client, log),
-    pricer: new PriceChecker(bridge, client, new Rates(files, fetch, log), log),
+    pricer: new PriceChecker(bridge, client, rates, log),
     icons: new CurrencyIcons(host() === SITE ? PICTURES : host(), paths.currencyIconsDir, fetch, log),
   };
 }

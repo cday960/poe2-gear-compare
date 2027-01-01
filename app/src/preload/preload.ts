@@ -1,6 +1,6 @@
 // Exposes a small, typed API to the renderers. No Node access leaks into the pages.
 import { contextBridge, ipcRenderer } from "electron";
-import type { AddonState, AppState, PopupPayload, PriceListing, PriceStat, PriceState, PriceTrait, PriceWish, Settings, UpdateResult, UpgradeChoice, UpgradeMarket, UpgradeOptions, UpgradeRequest, UpgradeState } from "../shared/types";
+import type { AddonState, AppState, PopupPayload, PriceListing, PriceStat, PriceState, PriceTrait, PriceWish, Settings, StashState, UpdateResult, UpgradeChoice, UpgradeMarket, UpgradeOptions, UpgradeRequest, UpgradeState } from "../shared/types";
 
 const api = {
   // popup
@@ -23,8 +23,12 @@ const api = {
   choosingHotkey: (on: boolean) => ipcRenderer.send("hotkeys:choosing", on),
   /** A picture as a data: URL, if there is one. */
 
+  /** What one of each currency is worth in Divine Orbs, and the end of the hour that's from. */
+  rates: (): Promise<{ worths: Record<string, number>; at: number } | undefined> => ipcRenderer.invoke("rates:get"),
+
   // settings overlay
   onOverlay: (cb: (on: boolean) => void) => ipcRenderer.on("settings:overlay", (_e, on) => cb(on)),
+  tabShown: (tab: string) => ipcRenderer.send("tab:shown", tab),
   dismissOverlay: () => ipcRenderer.send("settings:dismiss"),
 
   // browser addon
@@ -58,6 +62,15 @@ const api = {
   openPriceSearch: (): Promise<void> => ipcRenderer.invoke("price:open"),
   findPriced: (listing: string): Promise<void> => ipcRenderer.invoke("price:find", listing),
   copyPriceWhisper: (listing: string): Promise<boolean> => ipcRenderer.invoke("price:whisper", listing),
+
+  // stash list
+  stashState: (): Promise<StashState> => ipcRenderer.invoke("stash:state"),
+  onStash: (cb: (s: StashState) => void) => ipcRenderer.on("stash", (_e, s) => cb(s)),
+  priceStash: (): Promise<void> => ipcRenderer.invoke("stash:prices"),
+  correctStash: (tab: string, id: string, count: number): Promise<void> => ipcRenderer.invoke("stash:correct", tab, id, count),
+  removeStashTab: (tab: string): Promise<void> => ipcRenderer.invoke("stash:remove", tab),
+
+  wantedTab: (): Promise<string | undefined> => ipcRenderer.invoke("tab:wanted"),
   onShowTab: (cb: (tab: string) => void) => ipcRenderer.on("tab", (_e, tab) => cb(tab)),
 
   // app

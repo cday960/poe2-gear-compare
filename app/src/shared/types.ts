@@ -93,6 +93,8 @@ export interface Settings {
   hotkey: Hotkey;
   /** Price check the item under the cursor. */
   priceHotkey: Hotkey;
+  /** Read the stash tab that's open in the game. */
+  stashHotkey: Hotkey;
   /** Re-sync the character from PoB2's latest import. */
   syncHotkey: Hotkey;
   /** Show/hide the Settings window as an overlay above the game. */
@@ -104,8 +106,6 @@ export interface Settings {
   weaponSets: WeaponSetMode;
   /** Path to the file PoB2 writes after each character import. */
   pobCachePath: string;
-  /** Only react to the hotkey while Path of Exile 2 is the focused window. */
-  requireGameFocus: boolean;
   /** Put the previous clipboard text back after grabbing an item. */
   restoreClipboard: boolean;
   /** Where the user dragged the popup (top-left, screen DIP). null = automatic placement. */
@@ -118,6 +118,38 @@ export interface Settings {
   skipCheap: boolean;
   /** Currencies in prices: short names (d, ex, c) or pictures. */
   currencyStyle: "text" | "icons";
+}
+
+export interface StashItem {
+  /** The game's id, "Metadata/Items/...". */
+  id: string;
+  name: string;
+  /** Undefined: couldn't be read. */
+  count?: number;
+  /** Read without doubt, or set by the user. */
+  sure: boolean;
+}
+export interface StashTab {
+  tab: string;
+  label: string;
+  /** When it was scanned. */
+  at: number;
+  items: StashItem[];
+  /** How many of the slots that take anything have something in them. */
+  others: number;
+  /** Slots that couldn't be seen, for example behind a tooltip. */
+  covered: number;
+}
+export interface StashState {
+  league?: string;
+  tabs: StashTab[];
+  /** By item id. worth and average (paid) are in Divine Orbs, traded is per hour. */
+  prices: Record<string, { worth: number; average: number; currency: string; traded: number }>;
+  /** What one of each currency is worth in Divine Orbs. */
+  worths: Record<string, number>;
+  /** The end of the hour the prices are from. */
+  pricedAt?: number;
+  loading: boolean;
 }
 
 /** Browser addon connection, as shown in Settings. */

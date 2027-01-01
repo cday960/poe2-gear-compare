@@ -1,6 +1,6 @@
 import "./userdata"; // must stay first
-import { app, BrowserWindow, clipboard, ipcMain, Menu, nativeImage, screen, shell, Tray } from "electron";
-import { readFileSync } from "node:fs";
+import { app, BrowserWindow, clipboard, ipcMain, Menu, nativeImage, screen, shell, Tray, type NativeImage } from "electron";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { canRebuild, restartApp } from "./restart";
 import type { AddonCompareResponse, AppState, CompareResult, PriceListing, PriceStat, PriceTrait, PriceWish, Settings, SkillInfo, UpgradeChoice, UpgradeMarket, UpgradeRequest } from "../shared/types";
@@ -14,10 +14,12 @@ import { pobUpdating, pobVersions, updatePob } from "./pob-update";
 import { Popup } from "./popup";
 import { settings } from "./settings";
 import { createTrade, tradeSearchUrl } from "./trade";
+import { paths } from "./paths";
+import { Stash, StashError } from "./stash";
+import { captureGame, pictureOf, pngOf } from "./stash/capture";
+import { HEIGHT, PANEL, panelOf } from "./stash/read";
 import { log, logPath } from "./log";
-import { focusWindow, foregroundWindow, foregroundWindowTitle, hwndFromHandle, isGameFocused } from "./win32";
-
-const POB_FOCUSED = /Path of Building \(PoE2\)\s*$/;
+import { focusWindow, foregroundWindow, foregroundWindowTitle, gameArea, hwndFromHandle, isGameFocused } from "./win32";
 
 if (!app.requestSingleInstanceLock()) app.quit();
 
@@ -27,7 +29,8 @@ const background = !app.isPackaged && process.argv.includes("--background");
 const bridge = new PobBridge();
 const character = new CharacterSource(bridge, () => ({ resistancePenalty: settings.get().resistancePenalty }));
 const hooks = new InputHooks();
-const { finder, pricer, icons } = createTrade(bridge);
+const { finder, pricer, rates, icons } = createTrade(bridge);
+const stash = new Stash(paths.stashFile, rates, log);
 let popup: Popup;
 let tray: Tray;
 let settingsWin: BrowserWindow | undefined;
@@ -140,10 +143,6 @@ async function onHotkey(price = false): Promise<void> {
     return;
   }
   const s = settings.get();
-  if (s.requireGameFocus && !isGameFocused()) {
-    log("hotkey: ignored, foreground window is", foregroundWindowTitle());
-    return;
-  }
   busy = true;
   try {
     const text = await grabHoveredItem(s.restoreClipboard, price ? s.priceHotkey : s.hotkey);
@@ -154,6 +153,84 @@ async function onHotkey(price = false): Promise<void> {
     log("hotkey: error", (err as Error).stack ?? String(err));
   } finally {
     busy = false;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Stash scan: one key press, one picture of the open tab
+// ---------------------------------------------------------------------------
+/** Until the popup is really gone from the screen. */
+const POPUP_GONE_MS = 120;
+
+async function readStash(shot: NativeImage): Promise<void> {
+  const picture = pictureOf(shot);
+  const keep = () => {
+    try {
+      writeFileSync(paths.stashPicture, pngOf(panelOf(picture)));
+    } catch (err) {
+      log("stash: couldn't keep the picture", (err as Error).message);
+    }
+  };
+  let tab;
+  try {
+    tab = stash.scan(picture);
+  } catch (err) {
+    if (!(err instanceof StashError)) throw err;
+    if (character.current) keep();
+    popup.show({ kind: "message", tone: "error", title: "Nothing scanned", text: err.message });
+    return;
+  }
+  if (tab.items.some((i) => !i.sure)) keep();
+  void stash.refreshPrices();
+  // The list shows the tab scanned last, with everything in it.
+  if (background) return;
+  // Set here already, so that nothing puts the window away before the page has answered.
+  shownTab = "stash";
+  showSettingsOverlay(false);
+  showTab("stash");
+}
+
+/** Our own window, if it's in front of the part of the game that will be read. */
+function overStash(): BrowserWindow | undefined {
+  const area = gameArea();
+  if (!area || !settingsWin || settingsWin.isDestroyed() || !settingsWin.isVisible()) return undefined;
+  const { x, y, width, height } = screen.dipToScreenRect(settingsWin, settingsWin.getBounds());
+  const scale = area.height / HEIGHT;
+  const over = x < area.x + PANEL.width * scale && x + width > area.x && y < area.y + PANEL.height * scale && y + height > area.y;
+  return over ? settingsWin : undefined;
+}
+
+async function onStashHotkey(): Promise<void> {
+  if (busy) return;
+  busy = true;
+  let shot: NativeImage | undefined;
+  try {
+    if (popup.visible) {
+      popup.hide("stash scan");
+      await new Promise((r) => setTimeout(r, POPUP_GONE_MS));
+    }
+    const list = overStash();
+    try {
+      if (list) {
+        list.setOpacity(0);
+        await new Promise((r) => setTimeout(r, POPUP_GONE_MS));
+      }
+      shot = await captureGame();
+    } finally {
+      if (list && !list.isDestroyed()) list.setOpacity(1);
+    }
+  } catch (err) {
+    log("stash: no picture", (err as Error).stack ?? String(err));
+    popup.show({ kind: "message", tone: "error", title: "Couldn't take a picture of the game", text: (err as Error).message });
+  } finally {
+    busy = false;
+  }
+  if (!shot) return;
+  try {
+    await readStash(shot);
+  } catch (err) {
+    log("stash: error", (err as Error).stack ?? String(err));
+    popup.show({ kind: "message", tone: "error", title: "Couldn't read this tab", text: (err as Error).message });
   }
 }
 
@@ -171,11 +248,6 @@ function syncKeyLabel(): string {
 
 async function onSync(fromTray = false): Promise<void> {
   const s = settings.get();
-  const fg = foregroundWindowTitle();
-  if (!fromTray && s.requireGameFocus && !isGameFocused() && !POB_FOCUSED.test(fg)) {
-    log("sync: ignored, foreground window is", fg);
-    return;
-  }
 
   // Second press while the "stale" popup is up: bring PoB2 forward so the user can Import.
   if (!fromTray && popup.visible && Date.now() < openPobOfferUntil) {
@@ -234,6 +306,7 @@ function onImported(): void {
 const hotkeys = () => ({
   compare: settings.get().hotkey,
   price: settings.get().priceHotkey,
+  stash: settings.get().stashHotkey,
   sync: settings.get().syncHotkey,
   settings: settings.get().settingsHotkey,
 });
@@ -248,7 +321,28 @@ let settingsOverlay = false;
 /** Window that had focus when the overlay opened (the game), to hand focus back to. */
 let returnFocusTo: unknown | null = null;
 
+/** The tab on screen. The stash list stays while you play; the others go away when the game is clicked. */
+let shownTab = "stash";
+const staysOpen = () => settingsOverlay && shownTab === "stash";
+/** Hidden for now, because another program is in front of the game. */
+let away = false;
+let elsewhere = 0;
+setInterval(() => {
+  if (!settingsWin || settingsWin.isDestroyed() || !staysOpen()) return;
+  // Twice in a row: between two windows, for a moment none is in front.
+  elsewhere = isGameFocused() || settingsWin.isFocused() ? 0 : elsewhere + 1;
+  if (elsewhere === 2 && settingsWin.isVisible()) {
+    away = true;
+    settingsWin.hide();
+  } else if (!elsewhere && away) {
+    away = false;
+    settingsWin.showInactive();
+  }
+}, 300).unref();
+
 function setOverlayMode(on: boolean): void {
+  away = false;
+  elsewhere = 0;
   settingsOverlay = on;
   if (!settingsWin || settingsWin.isDestroyed()) return;
   // "screen-saver" is the highest always-on-top level: stays above a borderless game.
@@ -257,17 +351,21 @@ function setOverlayMode(on: boolean): void {
   settingsWin.webContents.send("settings:overlay", on);
 }
 
-function showSettingsOverlay(): void {
+/** focus: false leaves the keyboard and mouse with the game. */
+function showSettingsOverlay(focused = true): void {
   returnFocusTo = foregroundWindow();
+  // Already there: leave it where the user put it.
+  const inPlace = settingsOverlay && !!settingsWin && !settingsWin.isDestroyed() && settingsWin.isVisible();
   const created = !settingsWin || settingsWin.isDestroyed();
-  openSettings(false);
+  if (created) openSettings(false);
   const win = settingsWin!;
   // Centre it on the monitor the game (cursor) is on.
   const wa = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
   const height = Math.min(940, wa.height - 40);
-  win.setBounds({ x: Math.round(wa.x + (wa.width - 560) / 2), y: Math.round(wa.y + (wa.height - height) / 2), width: 560, height });
+  if (!inPlace) win.setBounds({ x: Math.round(wa.x + (wa.width - 560) / 2), y: Math.round(wa.y + (wa.height - height) / 2), width: 560, height });
   setOverlayMode(true);
   const focus = () => {
+    if (!focused) return win.showInactive();
     // Windows won't let a background app take focus with a plain focus(); same trick as for PoB2.
     win.show();
     log("settings overlay: focus", focusWindow(hwndFromHandle(win.getNativeWindowHandle())) ? "ok" : "refused");
@@ -285,7 +383,7 @@ function hideSettingsOverlay(restoreFocus: boolean): void {
   log("settings overlay: hidden", restoreFocus ? "(focus back to game)" : "(game clicked)");
 }
 
-/** Only in the game, whatever the focus setting says: the overlay takes the keyboard away from other apps. */
+/** Opens it, or puts it away again. */
 async function onSettingsHotkey(): Promise<void> {
   const open = settingsWin && !settingsWin.isDestroyed() && settingsWin.isVisible() ? settingsWin : undefined;
   if (open?.isFocused()) {
@@ -293,12 +391,7 @@ async function onSettingsHotkey(): Promise<void> {
     const { ctrl, alt } = settings.get().settingsHotkey;
     const typing = !ctrl && !alt && (await open.webContents.executeJavaScript(`!!document.activeElement?.matches("input:not([type=checkbox]):not([type=radio]), textarea")`));
     if (typing || open.isDestroyed()) return;
-    if (settingsOverlay) hideSettingsOverlay(true);
-    else open.hide();
-    return;
-  }
-  if (!isGameFocused()) {
-    log("settings hotkey: ignored, foreground window is", foregroundWindowTitle());
+    hideSettingsOverlay(true);
     return;
   }
   if (open && settingsOverlay) hideSettingsOverlay(true);
@@ -314,11 +407,16 @@ function openSettings(show = true): void {
     if (normal) settingsWin.focus();
     return;
   }
+  pageReady = false;
   settingsWin = new BrowserWindow({
     width: 560,
     height: 940,
     show: normal,
-    title: "PoE2 Gear Compare – Settings",
+    title: "PoE2 Gear Compare",
+    // The page has its own bar on top, with a close button.
+    frame: false,
+    maximizable: false,
+    fullscreenable: false,
     backgroundColor: "#141210",
     autoHideMenuBar: true,
     webPreferences: {
@@ -344,22 +442,30 @@ function openSettings(show = true): void {
     hooks.pause(false);
     settingsWin = undefined;
     settingsOverlay = false;
+    shownTab = "stash";
   });
   // Clicking back into the game puts the overlay away (dropdowns etc. don't count).
   settingsWin.on("blur", () => {
     hooks.pause(false);
-    if (!settingsOverlay) return;
+    if (!settingsOverlay || staysOpen()) return;
     setTimeout(() => {
-      if (settingsOverlay && settingsWin && !settingsWin.isFocused() && isGameFocused()) hideSettingsOverlay(false);
+      if (settingsOverlay && !staysOpen() && settingsWin && !settingsWin.isFocused() && isGameFocused()) hideSettingsOverlay(false);
     }, 150);
   });
 }
 
-function showTab(tab: "upgrades" | "price"): void {
-  const page = settingsWin!.webContents;
-  const show = () => page.send("tab", tab);
-  if (page.isLoading()) page.once("did-finish-load", show);
-  else show();
+/** A new window asks for its tab once it's listening; anything sent before that would be lost. */
+let pageReady = false;
+let wantedTab: string | undefined;
+ipcMain.handle("tab:wanted", () => {
+  pageReady = true;
+  const tab = wantedTab;
+  wantedTab = undefined;
+  return tab;
+});
+function showTab(tab: "upgrades" | "price" | "stash" | "settings"): void {
+  if (pageReady) settingsWin!.webContents.send("tab", tab);
+  else wantedTab = tab;
 }
 function openUpgrades(): void {
   openSettings();
@@ -422,11 +528,13 @@ function updateTray(): void {
       { label: status, enabled: false },
       { label: `Compare: ${hotkeyLabel(s.hotkey)}`, enabled: false },
       { label: `Price check: ${hotkeyLabel(s.priceHotkey)}`, enabled: false },
+      { label: `Scan stash tab: ${hotkeyLabel(s.stashHotkey)}`, enabled: false },
       { label: `Sync character: ${hotkeyLabel(s.syncHotkey)}`, enabled: false },
       { label: `Settings overlay: ${hotkeyLabel(s.settingsHotkey)}`, enabled: false },
       { type: "separator" },
       { label: "Find upgrades…", click: () => openUpgrades() },
-      { label: "Settings…", click: () => openSettings() },
+      { label: "Stash…", click: () => { openSettings(); showTab("stash"); } },
+      { label: "Settings…", click: () => { openSettings(); showTab("settings"); } },
       { label: "Sync character from PoB2", click: () => void onSync(true) },
       { type: "separator" },
       { label: canRebuild() ? "Rebuild && restart" : "Restart", click: () => void restartFromTray() },
@@ -525,7 +633,16 @@ ipcMain.handle("price:whisper", (_e, id: string) => {
   if (whisper) clipboard.writeText(whisper);
   return !!whisper;
 });
-ipcMain.on("settings:dismiss", () => hideSettingsOverlay(true));
+ipcMain.handle("stash:state", () => stash.state);
+ipcMain.handle("stash:prices", () => stash.refreshPrices());
+ipcMain.handle("stash:correct", (_e, tab: string, id: string, count: number) => stash.correct(String(tab), String(id), Number(count)));
+ipcMain.handle("stash:remove", (_e, tab: string) => stash.remove(String(tab)));
+ipcMain.on("tab:shown", (_e, tab: string) => (shownTab = String(tab)));
+ipcMain.on("settings:dismiss", () => {
+  if (settingsOverlay) hideSettingsOverlay(true);
+  else settingsWin?.close();
+});
+ipcMain.handle("rates:get", () => (character.current ? rates.latest(character.current.character.league) : undefined));
 ipcMain.on("hotkeys:choosing", (_e, on: boolean) => hooks.pause(!!on));
 
 async function restartFromTray(): Promise<void> {
@@ -557,6 +674,7 @@ app.whenReady().then(async () => {
 
   bridge.on("status", broadcastState);
   character.on("change", forgetOldSkills); // first, so the new skills are never shown with old picks
+  character.on("change", () => stash.setLeague(character.current?.character.league));
   character.on("change", broadcastState);
   character.on("imported", onImported);
 
@@ -572,9 +690,16 @@ app.whenReady().then(async () => {
   });
 
   hooks.on("hotkey", (name: HotkeyName) => {
+    // Only in the game. The overlay above it counts for the hotkey that closes it.
+    const closing = name === "settings" && settingsOverlay && !!settingsWin?.isFocused();
+    if (!closing && !isGameFocused()) {
+      log(`hotkey: ${name} ignored, foreground window is`, foregroundWindowTitle());
+      return;
+    }
     if (name === "sync") void onSync();
     else if (name === "settings") void onSettingsHotkey();
     else if (name === "price") void onHotkey(true);
+    else if (name === "stash") void onStashHotkey();
     else void onHotkey();
   });
   hooks.on("escape", () => popup.hide("escape"));
@@ -584,6 +709,8 @@ app.whenReady().then(async () => {
 
   finder.on("change", (s) => settingsWin?.webContents.send("upgrades", s));
   pricer.on("change", (s) => settingsWin?.webContents.send("price", s));
+  stash.on("change", (s) => settingsWin?.webContents.send("stash", s));
+  stash.load();
   addon.on("change", () => settingsWin?.webContents.send("addon", addon.state()));
   addon.load();
   addon.setEnabled(settings.get().addonEnabled);
@@ -606,6 +733,14 @@ app.whenReady().then(async () => {
       setTimeout(() => popup.hide("test"), 2500);
       setTimeout(() => void compareAndShow(text), 5000);
       setTimeout(() => log("test-cycle: popup visible =", popup.visible), 7000);
+    }
+  }
+  // Dev/test: `electron . --background --test-stash <folder>` reads saved pictures of the game instead of the screen.
+  const stashIdx = background ? process.argv.indexOf("--test-stash") : -1;
+  if (stashIdx >= 0) {
+    const folder = process.argv[stashIdx + 1];
+    for (const file of readdirSync(folder).filter((f) => /\.png$/i.test(f)).sort()) {
+      await readStash(nativeImage.createFromPath(join(folder, file))).catch((err) => log("stash: error", err.stack));
     }
   }
   if (process.argv.includes("--settings")) openSettings();

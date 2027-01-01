@@ -20,13 +20,30 @@ calculation engine, run headless.
 |---|---|
 | **Ctrl+G** over an item | Compare it with what you have equipped. Press again for PoB's full stat list. Hold Ctrl to drag the popup. |
 | **Ctrl+Shift+D** over an item | Price check it: opens the Price check tab on top of the game and searches for similar items. |
+| **Ctrl+Shift+V** with a stash tab open | Read the special stash tab you see (Currency, Essence, Runes and so on) and add it to the Stash tab with prices. |
 | **Ctrl+Shift+G** | Sync your character: reloads PoB2's latest import and shows how old it is. If it's more than 10 minutes old, press again to bring PoB2 to the front (or start it), then click **Import** there; the overlay announces the new import when it lands. |
 | **Ctrl+Shift+S** | Show Settings as an overlay on top of the game; Esc, the hotkey again, or clicking the game hands focus back. Needs Windowed or Borderless mode (exclusive fullscreen minimizes when another window takes focus). |
 
-All of them can be changed in Settings. Weapons and off-hand items are compared with the weapon
+All of them can be changed in Settings, and only work while Path of Exile 2 is the active window. Weapons and off-hand items are compared with the weapon
 sets that use the same type (or every set, if none does); Settings can show every set instead.
 Each set is calculated with its own passives and its own top skills. Comparing never
 contacts GGG: it only reads what PoB2 imported.
+
+## Stash
+
+The **Stash** tab in Settings lists what's in your special stash tabs and what it goes for, most
+valuable first. Open a tab in the game and press **Ctrl+Shift+V** with the mouse off its items; each
+press reads the tab, or the page of a tab, that you see and shows everything in it. The window stays open while you
+play, until you close it. Numbers it isn't sure about are marked red
+and can be corrected.
+
+The app takes a picture of the game when you press the key and reads it on your PC. If it can't read a tab,
+it keeps that picture of the stash as `stash-last.png` in `%APPDATA%\poe2-gear-compare`, only the last one.
+Prices are about what each item sells for right now, worked out from the last three full hours on the in-game
+currency exchange: the average for things in demand, close to the lowest price where far more is for sale than
+wanted. They come from one public file per hour, so scanning doesn't count towards the trade site's limits.
+
+Not read yet: normal tabs, slots that take any item, waystones, tablets, and the Ritual, Trials and Wombgift pages.
 
 ## Find upgrades
 
@@ -51,7 +68,7 @@ Choose "Exalted Orbs' worth, any currency" to include them all.
 It uses the trade site's own search, without logging in. That isn't an official API and could
 stop working. The site names only the 50 cheapest items per search. So when it finds a lot, the app asks for better
 affixes until a shortlist is left, then checks items across your whole price range (50, 100 or 200 of
-them, set with the cog button, ten per request), not just the cheapest. The app stays under the site's rate limits, and sends no more than 30 requests in 5 minutes (your browser's count too), which is what any waiting
+them, set with the cog button, ten per request), not just the cheapest. The app stays under the site's rate limits, and sends no more than 25 requests in 5 minutes (your browser's count too), which is what any waiting
 is for. It stops when the site asks it to wait.
 
 It looks at every part of your price range first. After that, most checks go to the prices where the best upgrades
